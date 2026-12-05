@@ -165,6 +165,11 @@ impl LiveBuffer {
 
     pub fn buffered_ms(&self) -> u64 { self.buf.len() as u64 / 16 }
 
+    /// Whatever is buffered (at Stop), leaving the buffer empty.
+    pub fn take(&mut self) -> Option<(u64, Vec<f32>)> {
+        (!self.buf.is_empty()).then(|| (self.start_ms, std::mem::take(&mut self.buf)))
+    }
+
     /// Returns `(start_ms, clip)` when a clip is ready.
     pub fn push(&mut self, start_ms: u64, samples: &[f32]) -> Option<(u64, Vec<f32>)> {
         if self.buf.is_empty() {
@@ -178,5 +183,19 @@ impl LiveBuffer {
         let tail = &self.buf[self.buf.len().saturating_sub((PAUSE_MS * 16) as usize)..];
         let paused = len >= CLIP_MIN_MS && crate::vad::rms(tail) < SILENT_RMS;
         (paused || len >= CLIP_MAX_MS).then(|| (self.start_ms, std::mem::take(&mut self.buf)))
+    }
+}
+
+#[cfg(test)]
+mod take_tests {
+    use super::*;
+
+    #[test]
+    fn take_returns_rest_and_empties() {
+        let mut b = LiveBuffer::new();
+        assert!(b.push(2_000, &vec![0.2; 16 * 700]).is_none());
+        let (start, clip) = b.take().unwrap();
+        assert_eq!((start, clip.len()), (2_000, 16 * 700));
+        assert!(b.take().is_none());
     }
 }
