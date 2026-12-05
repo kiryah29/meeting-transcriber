@@ -19,8 +19,9 @@ fn whisper_transcribes_fixture() {
     let stt = WhisperTranscriber::load(model.as_ref(), mt_engines::default_threads()).unwrap();
     let wav = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/nl_hallo.wav");
     let samples = mt_core::audio::wav::read_wav_16k(wav.as_ref()).unwrap();
-    let (text, lang) = stt.transcribe(&samples, Language::Auto).unwrap();
-    assert!(!text.trim().is_empty());
-    assert_eq!(lang.as_deref(), Some("nl"));
+    let t = stt.transcribe(&samples, Language::Auto).unwrap();
+    assert!(!t.text().is_empty());
+    assert!(t.parts.iter().all(|p| p.end_ms >= p.start_ms && p.end_ms <= 5_500));
+    assert_eq!(t.lang.as_deref(), Some("nl"));
 }
 

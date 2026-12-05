@@ -16,8 +16,8 @@ use std::time::{Duration, Instant};
 pub fn run(root: &Path, title: &str, live_model: &Path, base_model: Option<&Path>, lang: Language) -> Result<()> {
     mt_engines::lower_process_priority();
     let threads = (mt_engines::default_threads() / 2).max(1);
-    let small = WhisperTranscriber::load(live_model, threads)?;
-    let base = base_model.map(|p| WhisperTranscriber::load(p, threads)).transpose()?;
+    let small = WhisperTranscriber::load(live_model, threads)?.with_short_clip_ctx();
+    let base = base_model.map(|p| WhisperTranscriber::load(p, threads).map(|w| w.with_short_clip_ctx())).transpose()?;
 
     std::fs::create_dir_all(root)?;
     let dir = MeetingDir::create(root, chrono::Local::now().naive_local(), title)?;
@@ -50,8 +50,8 @@ pub fn run(root: &Path, title: &str, live_model: &Path, base_model: Option<&Path
                 (_, Some(b)) => b,
             };
             let end_ms = clip_start + clip.len() as u64 / 16;
-            if let Ok((text, lang_code)) = model.transcribe(&clip, lang) {
-                let text = clean_text(&text);
+            if let Ok(t) = model.transcribe(&clip, lang) {
+                let (text, lang_code) = (clean_text(&t.text()), t.lang);
                 if !text.is_empty() {
                     let t = clip_start / 1000;
                     println!("[{:02}:{:02}] {}: {}", t / 60, t % 60, track.label(), text);

@@ -65,6 +65,20 @@ pub fn detect_speech(samples: &[f32], cfg: &VadConfig) -> Vec<SpeechSpan> {
     out
 }
 
+/// Pack neighbouring speech spans into windows of at most `max_ms` (the gaps
+/// between them included), so the speech model runs once per window instead of
+/// once per span. whisper.cpp encodes a full 30 s window whatever the clip length.
+pub fn pack_spans(spans: &[SpeechSpan], max_ms: u64) -> Vec<SpeechSpan> {
+    let mut out: Vec<SpeechSpan> = Vec::new();
+    for s in spans {
+        match out.last_mut() {
+            Some(w) if s.end_ms - w.start_ms <= max_ms => w.end_ms = s.end_ms,
+            _ => out.push(*s),
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -118,6 +132,20 @@ mod tests {
     #[test]
     fn all_silence_empty() {
         assert!(detect_speech(&silence(10.0), &VadConfig::default()).is_empty());
+    }
+
+    #[test]
+    fn pack_spans_merges_up_to_max() {
+        let sp = |a, b| SpeechSpan { start_ms: a, end_ms: b };
+        let packed = pack_spans(&[sp(0, 3_000), sp(5_000, 9_000), sp(20_000, 27_000), sp(29_000, 31_000)], 28_000);
+        assert_eq!(packed, vec![sp(0, 27_000), sp(29_000, 31_000)]);
+    }
+
+    #[test]
+    fn pack_spans_keeps_long_span_alone() {
+        let sp = |a, b| SpeechSpan { start_ms: a, end_ms: b };
+        assert_eq!(pack_spans(&[sp(0, 28_000), sp(28_000, 30_000)], 28_000), vec![sp(0, 28_000), sp(28_000, 30_000)]);
+        assert!(pack_spans(&[], 28_000).is_empty());
     }
 
     #[test]

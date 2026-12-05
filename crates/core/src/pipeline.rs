@@ -5,8 +5,8 @@ use crate::markdown::{render_meeting_md, MeetingMeta, SummaryState};
 use crate::meeting::MeetingDir;
 use crate::summary::summarize;
 use crate::transcript::{cleanup::clean_text, merge::merge_tracks, render::render_transcript_lines};
-use crate::types::{Language, Progress, Segment, Track};
-use crate::vad::{detect_speech, rms, VadConfig};
+use crate::types::{Language, Progress, Segment, SpeechSpan, Track};
+use crate::vad::{detect_speech, pack_spans, rms, VadConfig};
 use anyhow::{Context, Result};
 use chrono::NaiveDateTime;
 use std::collections::HashMap;
@@ -33,8 +33,10 @@ pub enum FinalizeOutcome {
 }
 
 fn load_track(path: &Path) -> Result<Vec<f32>> {
-    if !path.exists() {
-        return Ok(Vec::new());
+    // Missing, or killed before the header was written: an empty track.
+    match std::fs::metadata(path) {
+        Ok(m) if m.len() > 44 => {}
+        _ => return Ok(Vec::new()),
     }
     repair_wav(path)?;
     read_wav_16k(path)
@@ -58,19 +60,48 @@ pub fn dominant_language(durations: &[(&str, u64)]) -> String {
     }
 }
 
-fn transcribe_track(track: Track, samples: &[f32], cfg: &FinalizeConfig, stt: &dyn Transcriber,
-                    done: &mut usize, total: usize, progress: &dyn Fn(Progress)) -> Result<Vec<Segment>> {
-    let mut out = Vec::new();
-    for span in detect_speech(samples, &cfg.vad) {
-        let clip = &samples[(span.start_ms * 16) as usize..((span.end_ms * 16) as usize).min(samples.len())];
-        let (text, lang) = stt.transcribe(clip, cfg.language)?;
+/// Speech model window (whisper's 30 s minus margin).
+const WINDOW_MS: u64 = 28_000;
+
+struct TrackPass {
+    segments: Vec<Segment>,
+    windows: usize,
+    failed: usize,
+}
+
+fn transcribe_track(track: Track, samples: &[f32], windows: &[SpeechSpan], cfg: &FinalizeConfig,
+                    stt: &dyn Transcriber, done: &mut usize, total: usize,
+                    progress: &dyn Fn(Progress)) -> TrackPass {
+    let mut pass = TrackPass { segments: Vec::new(), windows: windows.len(), failed: 0 };
+    for w in windows {
+        let clip = &samples[(w.start_ms * 16) as usize..((w.end_ms * 16) as usize).min(samples.len())];
+        match stt.transcribe(clip, cfg.language) {
+            Ok(t) => {
+                for p in t.parts.into_iter().filter(|p| !p.text.trim().is_empty()) {
+                    let (a, b) = ((p.start_ms * 16) as usize, ((p.end_ms * 16) as usize).min(clip.len()));
+                    pass.segments.push(Segment {
+                        track,
+                        start_ms: w.start_ms + p.start_ms,
+                        end_ms: w.start_ms + p.end_ms,
+                        text: p.text,
+                        lang: t.lang.clone(),
+                        rms: rms(clip.get(a..b.max(a)).unwrap_or(&[])),
+                    });
+                }
+            }
+            Err(e) => {
+                eprintln!("final pass: {} window at {} ms failed: {e:#}", track.label(), w.start_ms);
+                pass.failed += 1;
+            }
+        }
         *done += 1;
         progress(Progress::Transcribing { pct: (*done * 100 / total.max(1)) as u8 });
-        if !text.trim().is_empty() {
-            out.push(Segment { track, start_ms: span.start_ms, end_ms: span.end_ms, text, lang, rms: rms(clip) });
-        }
     }
-    Ok(out)
+    pass
+}
+
+fn split_by_track(segs: Vec<Segment>) -> (Vec<Segment>, Vec<Segment>) {
+    segs.into_iter().partition(|s| s.track == Track::Mic)
 }
 
 fn write_atomic(dir: &MeetingDir, content: &str) -> Result<()> {
@@ -85,24 +116,26 @@ pub fn finalize_meeting(dir: &MeetingDir, cfg: &FinalizeConfig, stt: &dyn Transc
     let mic = load_track(&dir.mic_wav())?;
     let sys = load_track(&dir.system_wav())?;
     let duration_s = (mic.len().max(sys.len()) / 16_000) as u64;
-    let total = detect_speech(&mic, &cfg.vad).len() + detect_speech(&sys, &cfg.vad).len();
-    let speech_ms: u64 = [&mic, &sys].iter()
-        .flat_map(|t| detect_speech(t, &cfg.vad))
-        .map(|s| s.end_ms - s.start_ms)
-        .sum();
+    let mic_spans = detect_speech(&mic, &cfg.vad);
+    let sys_spans = detect_speech(&sys, &cfg.vad);
+    let speech_ms: u64 = mic_spans.iter().chain(&sys_spans).map(|s| s.end_ms - s.start_ms).sum();
+    let mic_win = pack_spans(&mic_spans, WINDOW_MS);
+    let sys_win = pack_spans(&sys_spans, WINDOW_MS);
+    let total = mic_win.len() + sys_win.len();
 
     let mut done = 0;
-    let final_pass = transcribe_track(Track::Mic, &mic, cfg, stt, &mut done, total, progress)
-        .and_then(|m| Ok((m, transcribe_track(Track::System, &sys, cfg, stt, &mut done, total, progress)?)));
-    let (mut segs, draft) = match final_pass {
-        Ok((m, s)) => (merge_tracks(m, s), false),
-        Err(e) => {
-            let live = dir.read_live()?;
-            if live.is_empty() {
-                return Err(e.context("final transcription failed and there is no live draft"));
-            }
-            (live, true)
+    let m = transcribe_track(Track::Mic, &mic, &mic_win, cfg, stt, &mut done, total, progress);
+    let s = transcribe_track(Track::System, &sys, &sys_win, cfg, stt, &mut done, total, progress);
+    let all_failed = m.windows + s.windows > 0 && m.failed + s.failed == m.windows + s.windows;
+    let (mut segs, draft) = if all_failed {
+        let live = dir.read_live()?;
+        if live.is_empty() {
+            anyhow::bail!("final transcription failed and there is no live draft");
         }
+        let (lm, ls) = split_by_track(live);
+        (merge_tracks(lm, ls), true)
+    } else {
+        (merge_tracks(m.segments, s.segments), false)
     };
     for s in &mut segs {
         s.text = clean_text(&s.text);
@@ -144,11 +177,28 @@ mod tests {
     use crate::types::{Language, Segment, Track};
     use std::sync::Mutex;
 
-    struct FakeStt { fail: bool }
+    use crate::engine::{TimedText, Transcription};
+
+    /// Returns one "hallo" part covering the clip, or the configured parts.
+    /// `fail_calls`: call numbers (0-based) that fail; `fail` fails all.
+    struct FakeStt { fail: bool, fail_calls: Vec<usize>, parts: Vec<(u64, u64, &'static str)>, calls: Mutex<usize> }
+    impl FakeStt {
+        fn ok() -> Self { Self { fail: false, fail_calls: vec![], parts: vec![], calls: Mutex::new(0) } }
+        fn failing() -> Self { Self { fail: true, ..Self::ok() } }
+        fn calls(&self) -> usize { *self.calls.lock().unwrap() }
+    }
     impl Transcriber for FakeStt {
-        fn transcribe(&self, _s: &[f32], _l: Language) -> anyhow::Result<(String, Option<String>)> {
-            if self.fail { anyhow::bail!("boom") }
-            Ok(("hallo".into(), Some("nl".into())))
+        fn transcribe(&self, s: &[f32], _l: Language) -> anyhow::Result<Transcription> {
+            let mut c = self.calls.lock().unwrap();
+            let n = *c;
+            *c += 1;
+            if self.fail || self.fail_calls.contains(&n) { anyhow::bail!("boom") }
+            let parts = if self.parts.is_empty() {
+                vec![TimedText { start_ms: 0, end_ms: s.len() as u64 / 16, text: "hallo".into() }]
+            } else {
+                self.parts.iter().map(|(a, b, t)| TimedText { start_ms: *a, end_ms: *b, text: t.to_string() }).collect()
+            };
+            Ok(Transcription { parts, lang: Some("nl".into()) })
         }
     }
     struct FakeLlm { reply: &'static str, calls: Mutex<u32> }
@@ -191,7 +241,7 @@ mod tests {
     fn happy_path_writes_md() {
         let (_r, d, cfg) = setup(Some(audio(&[1.0], 12.0)), Some(audio(&[6.0], 12.0)));
         let seen = Mutex::new(Vec::new());
-        let out = finalize_meeting(&d, &cfg, &FakeStt { fail: false }, &llm(OK), &|p| seen.lock().unwrap().push(p)).unwrap();
+        let out = finalize_meeting(&d, &cfg, &FakeStt::ok(), &llm(OK), &|p| seen.lock().unwrap().push(p)).unwrap();
         assert_eq!(out, FinalizeOutcome::Complete);
         let m = md(&d);
         for s in ["## Summary", "## Action items", "You: Hallo", "Others: Hallo", "Language: nl"] {
@@ -205,7 +255,7 @@ mod tests {
     fn silence_skips_llm() {
         let (_r, d, cfg) = setup(Some(audio(&[], 10.0)), Some(audio(&[], 10.0)));
         let l = llm(OK);
-        let out = finalize_meeting(&d, &cfg, &FakeStt { fail: false }, &l, &|_| {}).unwrap();
+        let out = finalize_meeting(&d, &cfg, &FakeStt::ok(), &l, &|_| {}).unwrap();
         assert_eq!(out, FinalizeOutcome::NoSpeech);
         assert_eq!(*l.calls.lock().unwrap(), 0);
         assert!(md(&d).contains("_No speech detected._"));
@@ -214,7 +264,7 @@ mod tests {
     #[test]
     fn llm_failure_still_saves_transcript() {
         let (_r, d, cfg) = setup(Some(audio(&[1.0, 5.0], 12.0)), None);
-        let out = finalize_meeting(&d, &cfg, &FakeStt { fail: false }, &llm("{broken"), &|_| {}).unwrap();
+        let out = finalize_meeting(&d, &cfg, &FakeStt::ok(), &llm("{broken"), &|_| {}).unwrap();
         assert_eq!(out, FinalizeOutcome::SummaryFailed);
         let m = md(&d);
         assert!(m.contains("You: Hallo") && m.contains("Summary failed"), "{m}");
@@ -227,7 +277,7 @@ mod tests {
             d.append_live(&Segment { track: if i == 0 { Track::Mic } else { Track::System },
                 start_ms: i * 1000, end_ms: i * 1000 + 500, text: t.into(), lang: Some("nl".into()), rms: 0.1 }).unwrap();
         }
-        let out = finalize_meeting(&d, &cfg, &FakeStt { fail: true }, &llm(OK), &|_| {}).unwrap();
+        let out = finalize_meeting(&d, &cfg, &FakeStt::failing(), &llm(OK), &|_| {}).unwrap();
         assert_eq!(out, FinalizeOutcome::DraftOnly);
         let m = md(&d);
         assert!(m.contains("> Draft transcript") && m.contains("You: Eerste regel") && m.contains("Others: Tweede regel"), "{m}");
@@ -236,14 +286,14 @@ mod tests {
     #[test]
     fn stt_failure_without_draft_is_error_and_leaves_no_md() {
         let (_r, d, cfg) = setup(Some(audio(&[1.0], 6.0)), None);
-        assert!(finalize_meeting(&d, &cfg, &FakeStt { fail: true }, &llm(OK), &|_| {}).is_err());
+        assert!(finalize_meeting(&d, &cfg, &FakeStt::failing(), &llm(OK), &|_| {}).is_err());
         assert!(!d.md().exists());
     }
 
     #[test]
     fn missing_system_track_ok() {
         let (_r, d, cfg) = setup(Some(audio(&[1.0, 5.0], 12.0)), None);
-        let out = finalize_meeting(&d, &cfg, &FakeStt { fail: false }, &llm(OK), &|_| {}).unwrap();
+        let out = finalize_meeting(&d, &cfg, &FakeStt::ok(), &llm(OK), &|_| {}).unwrap();
         assert_eq!(out, FinalizeOutcome::Complete);
         assert!(!md(&d).contains("Others:"));
     }
@@ -256,8 +306,56 @@ mod tests {
         f.seek(SeekFrom::Start(40)).unwrap();
         f.write_all(&[0; 4]).unwrap();
         drop(f);
-        let out = finalize_meeting(&d, &cfg, &FakeStt { fail: false }, &llm(OK), &|_| {}).unwrap();
+        let out = finalize_meeting(&d, &cfg, &FakeStt::ok(), &llm(OK), &|_| {}).unwrap();
         assert_eq!(out, FinalizeOutcome::Complete);
+    }
+
+    #[test]
+    fn final_pass_runs_once_per_window() {
+        let (_r, d, cfg) = setup(Some(audio(&[1.0, 5.0], 12.0)), None);
+        let stt = FakeStt::ok();
+        finalize_meeting(&d, &cfg, &stt, &llm(OK), &|_| {}).unwrap();
+        assert_eq!(stt.calls(), 1);
+    }
+
+    #[test]
+    fn parts_get_absolute_times() {
+        let (_r, d, cfg) = setup(Some(audio(&[6.0], 12.0)), None);
+        let stt = FakeStt { parts: vec![(0, 1_000, "een"), (2_000, 3_000, "twee")], ..FakeStt::ok() };
+        finalize_meeting(&d, &cfg, &stt, &llm(OK), &|_| {}).unwrap();
+        let m = md(&d);
+        assert!(m.contains("[00:00:05] You: Een\n[00:00:07] You: Twee"), "{m}");
+    }
+
+    #[test]
+    fn one_failed_window_keeps_rest() {
+        let (_r, d, cfg) = setup(Some(audio(&[1.0, 40.0], 45.0)), None);
+        let stt = FakeStt { fail_calls: vec![0], ..FakeStt::ok() };
+        let out = finalize_meeting(&d, &cfg, &stt, &llm(OK), &|_| {}).unwrap();
+        assert_eq!(out, FinalizeOutcome::Complete);
+        let m = md(&d);
+        assert_eq!(m.matches("You: Hallo").count(), 1, "{m}");
+        assert!(!m.contains("Draft"));
+    }
+
+    #[test]
+    fn draft_is_sorted_and_deduped() {
+        let (_r, d, cfg) = setup(Some(audio(&[1.0], 6.0)), None);
+        let seg = |track, s: u64, text: &str, rms| Segment { track, start_ms: s, end_ms: s + 1_000, text: text.into(), lang: Some("nl".into()), rms };
+        d.append_live(&seg(Track::System, 2_000, "budget is klaar", 0.3)).unwrap();
+        d.append_live(&seg(Track::Mic, 0, "goedemorgen", 0.2)).unwrap();
+        d.append_live(&seg(Track::Mic, 2_000, "budget is klaar", 0.05)).unwrap();
+        finalize_meeting(&d, &cfg, &FakeStt::failing(), &llm(OK), &|_| {}).unwrap();
+        let m = md(&d);
+        assert!(m.contains("[00:00:00] You: Goedemorgen\n[00:00:02] Others: Budget is klaar\n"), "{m}");
+        assert_eq!(m.matches("Budget is klaar").count(), 1);
+    }
+
+    #[test]
+    fn tiny_wav_is_empty_track() {
+        let (_r, d, cfg) = setup(Some(audio(&[1.0, 5.0], 12.0)), None);
+        std::fs::write(d.system_wav(), b"RIFF").unwrap();
+        assert_eq!(finalize_meeting(&d, &cfg, &FakeStt::ok(), &llm(OK), &|_| {}).unwrap(), FinalizeOutcome::Complete);
     }
 
     #[test]
