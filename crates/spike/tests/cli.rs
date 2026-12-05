@@ -29,3 +29,23 @@ fn bad_language_is_rejected() {
     assert!(!out.status.success());
     assert!(String::from_utf8_lossy(&out.stderr).contains("--lang"), "{}", String::from_utf8_lossy(&out.stderr));
 }
+
+#[test]
+fn json_resume_with_nothing_to_do() {
+    let root = tempfile::tempdir().unwrap();
+    let out = spike().args(["resume", "--json", "--root"]).arg(root.path())
+        .args(["--stt-model", "x.bin", "--llm-model", "y.gguf"]).output().unwrap();
+    assert!(out.status.success());
+    assert_eq!(String::from_utf8_lossy(&out.stdout), "{\"event\":\"nothing_to_finish\"}\n");
+}
+
+#[test]
+fn json_finalize_reports_error_event() {
+    let dir = tempfile::tempdir().unwrap();
+    let out = spike().arg("finalize").arg(dir.path())
+        .args(["--json", "--stt-model", "/nonexistent/x.bin", "--llm-model", "y.gguf"]).output().unwrap();
+    assert!(!out.status.success());
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let last = stdout.lines().last().expect("an event line");
+    assert!(last.contains("\"event\":\"error\"") && last.contains("x.bin"), "{stdout}");
+}

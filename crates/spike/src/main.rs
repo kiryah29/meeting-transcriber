@@ -5,6 +5,7 @@
 use anyhow::{bail, Context, Result};
 use clap::{Parser, Subcommand};
 use mt_core::engine::Llm;
+use mt_core::events::Event;
 use mt_core::meeting::{find_unfinished, parse_folder_name, MeetingDir};
 use mt_core::pipeline::{finalize_meeting, FinalizeConfig};
 use mt_core::types::{Language, Progress};
@@ -40,6 +41,9 @@ struct ModelArgs {
     llm_worker: Option<PathBuf>,
     #[arg(long, default_value_t = 8192)]
     ctx: u32,
+    /// Print one JSON event per line on stdout (for the desktop app)
+    #[arg(long)]
+    json: bool,
 }
 
 #[derive(Subcommand)]
@@ -57,6 +61,9 @@ enum Cmd {
         base_model: Option<PathBuf>,
         #[arg(long, default_value = "auto")]
         lang: String,
+        /// Print one JSON event per line on stdout; stop with a "stop" line on stdin
+        #[arg(long)]
+        json: bool,
     },
     Finalize {
         dir: PathBuf,
@@ -110,13 +117,22 @@ fn finalize_one(dir: &Path, m: &ModelArgs, stt: &WhisperTranscriber, llm: &dyn L
             mk.push((phase, Instant::now()));
             *last_pct.borrow_mut() = 255;
         }
-        if *last_pct.borrow() != pct && pct % 10 == 0 {
+        if *last_pct.borrow() != pct && pct % 5 == 0 {
             *last_pct.borrow_mut() = pct;
-            eprintln!("  {phase} {pct}%");
+            if m.json && phase != "done" {
+                Event::Progress { phase: phase.into(), pct }.emit();
+            } else {
+                eprintln!("  {phase} {pct}%");
+            }
         }
     };
     let outcome = finalize_meeting(&MeetingDir::open(dir), &cfg, stt, llm, &progress)?;
     let mk = marks.into_inner();
+    if m.json {
+        Event::Finished { dir: dir.display().to_string(), outcome: format!("{outcome:?}"),
+                          seconds: t0.elapsed().as_secs_f64() }.emit();
+        return Ok(());
+    }
     println!("{} → {:?}", dir.display(), outcome);
     for w in mk.windows(2) {
         if w[0].0 != "start" {
@@ -142,8 +158,23 @@ fn load_models(m: &ModelArgs) -> Result<(WhisperTranscriber, WorkerLlm)> {
     Ok((stt, llm))
 }
 
-fn main() -> Result<()> {
-    match Cli::parse().cmd {
+fn main() {
+    let cli = Cli::parse();
+    let json = match &cli.cmd {
+        Cmd::Record { json, .. } => *json,
+        Cmd::Finalize { models, .. } | Cmd::Resume { models, .. } => models.json,
+    };
+    if let Err(e) = run(cli) {
+        if json {
+            Event::Error { message: format!("{e:#}") }.emit();
+        }
+        eprintln!("Error: {e:#}");
+        std::process::exit(1);
+    }
+}
+
+fn run(cli: Cli) -> Result<()> {
+    match cli.cmd {
         Cmd::Finalize { dir, models } => {
             let (stt, llm) = load_models(&models)?;
             finalize_one(&dir, &models, &stt, &llm)
@@ -151,20 +182,27 @@ fn main() -> Result<()> {
         Cmd::Resume { root, models } => {
             let todo = find_unfinished(&root);
             if todo.is_empty() {
-                println!("nothing to finish under {}", root.display());
+                if models.json {
+                    Event::NothingToFinish.emit();
+                } else {
+                    println!("nothing to finish under {}", root.display());
+                }
                 return Ok(());
             }
             let (stt, llm) = load_models(&models)?;
             for dir in todo {
                 if let Err(e) = finalize_one(&dir, &models, &stt, &llm) {
+                    if models.json {
+                        Event::Error { message: format!("{}: {e:#}", dir.display()) }.emit();
+                    }
                     eprintln!("{}: {e:#}", dir.display());
                 }
             }
             Ok(())
         }
         #[cfg(windows)]
-        Cmd::Record { root, title, live_model, base_model, lang } => {
-            record::run(&root, &title, &live_model, base_model.as_deref(), parse_lang(&lang)?)
+        Cmd::Record { root, title, live_model, base_model, lang, json } => {
+            record::run(&root, &title, &live_model, base_model.as_deref(), parse_lang(&lang)?, json)
         }
         #[cfg(not(windows))]
         Cmd::Record { .. } => bail!("record needs Windows (WASAPI capture)"),
