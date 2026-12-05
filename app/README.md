@@ -8,8 +8,18 @@ Published artifact: https://claude.ai/artifact/N1HBpgcMiMnBJFvmTz7WQy (private t
    (or press the button on the page). Open "Meeting Notes" from your apps.
 2. Press **Allow access**: the app needs it to run its engine and read your
    meetings folder.
-3. **Build the engine** once: install Rust (`winget install Rustlang.Rustup`) and the
-   Visual Studio C++ build tools, unzip the source, type that folder in the setup
+3. **Build the engine** once. Install the build tools (PowerShell):
+
+   ```
+   winget install Rustlang.Rustup
+   winget install Microsoft.VisualStudio.2022.BuildTools --override "--wait --passive --add Microsoft.VisualStudio.Workload.VCTools --includeRecommended --add Microsoft.VisualStudio.Component.VC.Tools.ARM64"
+   winget install Kitware.CMake
+   winget install LLVM.LLVM
+   setx LIBCLANG_PATH "C:\Program Files\LLVM\bin"
+   ```
+
+   Then quit the Claude desktop app completely (also from the tray) and open it
+   again, so it sees the new tools. Unzip the source, type that folder in the setup
    card and press **Build engine**. The two programs are copied to
    `%USERPROFILE%\MeetingTranscriber\bin`.
 4. Press **Download** for each missing model (about 3.3 GB in total with the defaults).

@@ -112,3 +112,12 @@ test("defaults point at listed models", () => {
   assert.equal(DEFAULT_SETTINGS.deleteAudio, false);
   assert.ok(MODELS.every((m) => m.url.startsWith("https://huggingface.co/")));
 });
+
+test("buildHint names the missing tool", async () => {
+  const { buildHint } = await import("./logic.js");
+  assert.match(buildHint("error: linker `link.exe` not found"), /Build Tools/);
+  assert.match(buildHint("failed to execute command: program not found\nis `cmake` not installed?"), /CMake/);
+  assert.match(buildHint("Unable to find libclang: \"couldn't find any valid shared libraries\""), /LLVM/);
+  assert.match(buildHint("'cargo' is not recognized as an internal or external command"), /restart/i);
+  assert.equal(buildHint("error[E0308]: mismatched types"), "");
+});

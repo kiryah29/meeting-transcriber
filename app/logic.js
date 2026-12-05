@@ -144,3 +144,16 @@ export const DEFAULT_SETTINGS = {
   consented: false,
   sourceDir: "",
 };
+
+/** Plain advice for the build failures people actually hit on Windows ("" if unknown). */
+export function buildHint(log) {
+  if (/link\.exe` not found|link\.exe.*not found/i.test(log))
+    return "The Microsoft C++ linker is missing. Install Visual Studio Build Tools with \"Desktop development with C++\" (on an ARM laptop also the ARM64 build tools), then quit and reopen the Claude desktop app and build again.";
+  if (/is `cmake` not installed|cmake.*not found|program not found.*cmake/is.test(log))
+    return "CMake is missing. Run: winget install Kitware.CMake — then quit and reopen the Claude desktop app and build again.";
+  if (/libclang/i.test(log))
+    return "LLVM (libclang) is missing. Run: winget install LLVM.LLVM and setx LIBCLANG_PATH \"C:\\Program Files\\LLVM\\bin\" — then quit and reopen the Claude desktop app and build again.";
+  if (/'cargo' is not recognized|cargo: command not found/i.test(log))
+    return "Rust isn't visible to the app yet. Quit and restart the Claude desktop app (it reads your PATH when it starts), then build again.";
+  return "";
+}

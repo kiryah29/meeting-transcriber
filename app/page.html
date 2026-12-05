@@ -327,7 +327,7 @@ $("build-btn").onclick = () => {
   p.on("error", (e) => { add(`\n${e.message}\n`); $("build-btn").disabled = false; });
   p.on("exit", async (code) => {
     $("build-btn").disabled = false;
-    if (code !== 0) return add(`\nBuild failed (exit ${code}). Is Rust installed? See README in the source folder.\n`);
+    if (code !== 0) { const hint = buildHint(log.textContent); add(`\nBuild failed (exit ${code}).\n`); if (hint) notice("setup", hint, true); return; }
     await S.D.fs.mkdir(P("bin"), { recursive: true });
     for (const n of ["mt-spike", "mt-llm-worker"]) await S.D.fs.copyFile(`${src}/target/release/${n}${S.win ? ".exe" : ""}`, exe(n));
     add("\nEngine installed.\n"); checkSetup();

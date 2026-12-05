@@ -345,6 +345,19 @@ const DEFAULT_SETTINGS = {
   sourceDir: "",
 };
 
+/** Plain advice for the build failures people actually hit on Windows ("" if unknown). */
+function buildHint(log) {
+  if (/link\.exe` not found|link\.exe.*not found/i.test(log))
+    return "The Microsoft C++ linker is missing. Install Visual Studio Build Tools with \"Desktop development with C++\" (on an ARM laptop also the ARM64 build tools), then quit and reopen the Claude desktop app and build again.";
+  if (/is `cmake` not installed|cmake.*not found|program not found.*cmake/is.test(log))
+    return "CMake is missing. Run: winget install Kitware.CMake — then quit and reopen the Claude desktop app and build again.";
+  if (/libclang/i.test(log))
+    return "LLVM (libclang) is missing. Run: winget install LLVM.LLVM and setx LIBCLANG_PATH \"C:\\Program Files\\LLVM\\bin\" — then quit and reopen the Claude desktop app and build again.";
+  if (/'cargo' is not recognized|cargo: command not found/i.test(log))
+    return "Rust isn't visible to the app yet. Quit and restart the Claude desktop app (it reads your PATH when it starts), then build again.";
+  return "";
+}
+
 
 const $ = (id) => document.getElementById(id);
 const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
@@ -473,7 +486,7 @@ $("build-btn").onclick = () => {
   p.on("error", (e) => { add(`\n${e.message}\n`); $("build-btn").disabled = false; });
   p.on("exit", async (code) => {
     $("build-btn").disabled = false;
-    if (code !== 0) return add(`\nBuild failed (exit ${code}). Is Rust installed? See README in the source folder.\n`);
+    if (code !== 0) { const hint = buildHint(log.textContent); add(`\nBuild failed (exit ${code}).\n`); if (hint) notice("setup", hint, true); return; }
     await S.D.fs.mkdir(P("bin"), { recursive: true });
     for (const n of ["mt-spike", "mt-llm-worker"]) await S.D.fs.copyFile(`${src}/target/release/${n}${S.win ? ".exe" : ""}`, exe(n));
     add("\nEngine installed.\n"); checkSetup();
