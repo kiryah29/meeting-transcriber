@@ -89,3 +89,94 @@ mod tests {
         assert_eq!(s.status_text(), Some("Live preview paused, full transcript after Stop"));
     }
 }
+
+#[cfg(test)]
+mod buffer_tests {
+    use super::*;
+
+    fn loud(ms: u64) -> Vec<f32> { vec![0.2; (ms * 16) as usize] }
+    fn quiet(ms: u64) -> Vec<f32> { vec![0.0; (ms * 16) as usize] }
+
+    #[test]
+    fn waits_until_enough_audio() {
+        let mut b = LiveBuffer::new();
+        assert!(b.push(0, &loud(500)).is_none());
+        assert!(b.push(500, &loud(500)).is_none());
+    }
+
+    #[test]
+    fn cuts_at_pause_after_one_second() {
+        let mut b = LiveBuffer::new();
+        b.push(0, &loud(500));
+        b.push(500, &loud(500));
+        let (start, clip) = b.push(1000, &quiet(500)).expect("clip at pause");
+        assert_eq!(start, 0);
+        assert_eq!(clip.len(), 16 * 1500);
+        assert_eq!(b.buffered_ms(), 0);
+    }
+
+    #[test]
+    fn cuts_at_five_seconds_without_pause() {
+        let mut b = LiveBuffer::new();
+        let mut got = None;
+        for i in 0..10 {
+            if let Some(c) = b.push(i * 500, &loud(500)) { got = Some((i, c)); break; }
+        }
+        let (i, (start, clip)) = got.unwrap();
+        assert_eq!(i, 9);
+        assert_eq!((start, clip.len()), (0, 16 * 5000));
+    }
+
+    #[test]
+    fn pure_silence_is_dropped_not_returned() {
+        let mut b = LiveBuffer::new();
+        for i in 0..20 { assert!(b.push(i * 500, &quiet(500)).is_none()); }
+        assert_eq!(b.buffered_ms(), 0);
+    }
+
+    #[test]
+    fn next_clip_starts_where_previous_ended() {
+        let mut b = LiveBuffer::new();
+        b.push(0, &loud(1000));
+        b.push(1000, &quiet(500));
+        b.push(1500, &loud(1000));
+        let (start, _) = b.push(2500, &quiet(500)).unwrap();
+        assert_eq!(start, 1500);
+    }
+}
+
+/// Silence level for live cutting (≈ −40 dBFS, same as the VAD threshold).
+const SILENT_RMS: f32 = 0.01;
+const CLIP_MIN_MS: u64 = 1_000;
+const CLIP_MAX_MS: u64 = 5_000;
+const PAUSE_MS: u64 = 500;
+
+/// Collects 500 ms capture chunks of one track into clips for the live preview:
+/// a clip is cut at a pause (≥ 1 s of audio, last 500 ms silent) or at 5 s.
+/// Leading silence is dropped.
+#[derive(Default)]
+pub struct LiveBuffer {
+    buf: Vec<f32>,
+    start_ms: u64,
+}
+
+impl LiveBuffer {
+    pub fn new() -> Self { Self::default() }
+
+    pub fn buffered_ms(&self) -> u64 { self.buf.len() as u64 / 16 }
+
+    /// Returns `(start_ms, clip)` when a clip is ready.
+    pub fn push(&mut self, start_ms: u64, samples: &[f32]) -> Option<(u64, Vec<f32>)> {
+        if self.buf.is_empty() {
+            if crate::vad::rms(samples) < SILENT_RMS {
+                return None;
+            }
+            self.start_ms = start_ms;
+        }
+        self.buf.extend_from_slice(samples);
+        let len = self.buffered_ms();
+        let tail = &self.buf[self.buf.len().saturating_sub((PAUSE_MS * 16) as usize)..];
+        let paused = len >= CLIP_MIN_MS && crate::vad::rms(tail) < SILENT_RMS;
+        (paused || len >= CLIP_MAX_MS).then(|| (self.start_ms, std::mem::take(&mut self.buf)))
+    }
+}

@@ -1,0 +1,17 @@
+[package]
+name = "mt-spike"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+mt-core = { path = "../core" }
+mt-engines = { path = "../engines" }
+mt-capture = { path = "../capture" }
+anyhow = "1"
+clap = { version = "4", features = ["derive"] }
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
+crossbeam-channel = "0.5"
+ctrlc = "3"
+
+[dev-dependencies]
+tempfile = "3"

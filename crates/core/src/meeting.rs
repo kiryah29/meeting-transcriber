@@ -134,3 +134,23 @@ mod tests {
         assert_eq!(MeetingDir::open(d.path()).path(), d.path());
     }
 }
+
+#[cfg(test)]
+mod name_tests {
+    use super::*;
+
+    #[test]
+    fn parses_folder_name() {
+        let (t, title) = parse_folder_name("2026-12-05 0930 Weekly sync (2)").unwrap();
+        assert_eq!(t.format("%Y-%m-%d %H:%M").to_string(), "2026-12-05 09:30");
+        assert_eq!(title, "Weekly sync (2)");
+        assert!(parse_folder_name("random folder").is_none());
+    }
+}
+
+/// Started time and title back from a `yyyy-mm-dd HHmm <title>` folder name.
+pub fn parse_folder_name(name: &str) -> Option<(NaiveDateTime, String)> {
+    let (stamp, title) = (name.get(..15)?, name.get(16..)?);
+    let t = NaiveDateTime::parse_from_str(stamp, "%Y-%m-%d %H%M").ok()?;
+    Some((t, title.to_string()))
+}
