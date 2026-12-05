@@ -1,0 +1,547 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Meeting Notes</title>
+<script type="application/json" id="claude-artifacts-manifest">{"permissions": ["full-access", "menu-bar", "notifications", "shortcuts"]}</script>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;700&display=swap" rel="stylesheet">
+<style>
+/* VOICE work tool, calm and exact, used during real calls
+   IDEA a studio recorder: one long time scale, a big readout, two level meters, an orange pointer
+   PICTURE the recorder deck: timer readout above two live meters (You / Others) and the running transcript
+   COLOUR aluminium ground, black ink, orange pointer, red only for "recording"
+   TYPE Geist 700 for readouts and titles, Geist 400 text
+   LAYOUT deck on top, transcript below; meetings list left and meeting right from 900px; one column on narrow windows */
+:root{color-scheme:light dark;--bg:light-dark(#e9eaec,#141517);--panel:light-dark(#f6f6f7,#1d1f22);--ink:light-dark(#111214,#ececee);--mute:light-dark(#5b5f66,#9a9ea6);--line:light-dark(#c9cbcf,#33363b);--accent:#ff4f00;--rec:#e0262b;--ok:light-dark(#0b7a3b,#3ccf7a)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 Geist,"Segoe UI",system-ui,sans-serif;overflow-x:clip}
+h1,h2,h3{font-weight:700;letter-spacing:-.02em;line-height:1.1;margin:0}
+button,input,select{font:inherit;font-size:16px}
+button{min-height:44px;padding:0 16px;border-radius:8px;border:1px solid var(--line);background:var(--panel);color:var(--ink);cursor:pointer}
+button:hover{border-color:var(--ink)}button:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid var(--accent);outline-offset:2px}
+button.primary{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+button:disabled{opacity:.45;cursor:default}
+input,select{min-height:44px;padding:0 12px;border-radius:8px;border:1px solid var(--line);background:var(--panel);color:var(--ink);width:100%}
+.hide{display:none!important}.mute{color:var(--mute)}.small{font-size:14px}
+pre{overflow-x:auto;white-space:pre-wrap;overflow-wrap:anywhere;font-size:13px;max-height:260px;background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:10px;margin:8px 0 0}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+
+<style>
+.gate{max-width:640px;margin:0 auto;padding:clamp(28px,6vw,72px) 16px}
+.gate h1{font-size:clamp(32px,5vw,48px);margin-bottom:12px}
+.gate p{max-width:60ch}
+</style>
+<section id="gate" class="gate hide">
+  <h1>Meeting Notes</h1>
+  <p>Records your meetings, both your microphone and what the other people say through your PC, and writes a summary by topic with action items. Everything runs on your own computer.</p>
+  <p id="gate-msg" class="mute">This page works only in its desktop app. Install it from the Claude desktop app, then open it from your apps.</p>
+  <button id="gate-btn" class="primary hide">Install as app</button>
+</section>
+
+<style>
+.top{display:flex;flex-wrap:wrap;align-items:center;gap:8px 16px;padding:10px max(16px,3vw);border-bottom:1px solid var(--line);app-region:drag}
+.top h1{font-size:20px;margin-right:auto}
+.top button,.top nav{app-region:no-drag}
+nav{display:flex;gap:4px;flex-wrap:wrap}
+nav button{border-color:transparent;background:none}
+nav button[aria-current=true]{background:var(--panel);border-color:var(--line)}
+.demo{font-size:13px;color:var(--mute)}
+.wrap{padding:16px max(16px,3vw) 40px;max-width:1240px;margin:0 auto}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:16px}
+.notice{border-left:4px solid var(--accent);padding:8px 12px;background:var(--panel);border-radius:4px;margin:8px 0}
+.err{border-left-color:var(--rec)}
+</style>
+<div id="app" class="hide">
+  <header class="top">
+    <h1>Meeting Notes</h1>
+    <span id="demo-tag" class="demo hide">Demo with sample data</span>
+    <nav aria-label="Sections">
+      <button data-tab="record" aria-current="true">Record</button>
+      <button data-tab="meetings">Meetings</button>
+      <button data-tab="settings">Settings</button>
+    </nav>
+  </header>
+
+  <div class="wrap">
+    <div id="access" class="notice hide">
+      <p style="margin:0 0 8px">Meeting Notes needs permission to run its recording engine and read your meetings folder. A tray icon, notifications and the Ctrl+Shift+M shortcut are optional.</p>
+      <button id="access-btn" class="primary">Allow access</button>
+      <button id="access-manage" class="hide">Open permissions</button>
+    </div>
+
+    <style>
+    .setup h2{font-size:24px;margin-bottom:8px}
+    .setup ul{list-style:none;padding:0;margin:12px 0;display:grid;gap:10px}
+    .setup li{display:flex;flex-wrap:wrap;gap:8px 16px;align-items:center;justify-content:space-between;border-top:1px solid var(--line);padding-top:10px}
+    .setup .bar{height:6px;background:var(--line);border-radius:3px;flex:1 1 160px;overflow:hidden}
+    .setup .bar i{display:block;height:100%;width:0;background:var(--accent)}
+    .row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+    .row input{flex:1 1 260px}
+    </style>
+    <section id="setup" class="setup card hide" aria-live="polite">
+      <h2>Finish setting up</h2>
+      <p class="mute" style="margin:0">The app needs its engine and three model files on this PC. Nothing is downloaded until you press a button.</p>
+      <ul id="setup-list"></ul>
+      <div id="build" class="hide">
+        <p style="margin:8px 0">Build the engine from the source folder you unzipped (needs Rust and the Visual Studio C++ build tools, installed once).</p>
+        <div class="row"><input id="src" placeholder="C:\Users\you\Downloads\meeting-transcriber" aria-label="Source folder"><button id="build-btn">Build engine</button></div>
+        <pre id="build-log" class="hide"></pre>
+      </div>
+    </section>
+
+    <style>
+    .deck{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.4fr);gap:16px;align-items:stretch}
+    .readout{display:flex;flex-direction:column;justify-content:space-between;gap:16px}
+    .clock{font-size:clamp(48px,9vw,88px);font-weight:700;letter-spacing:-.03em;line-height:1;font-variant-numeric:tabular-nums}
+    .state{display:flex;align-items:center;gap:8px;font-weight:500}
+    .dot{width:12px;height:12px;border-radius:50%;background:var(--mute)}
+    .rec .dot{background:var(--rec);animation:pulse 1.2s ease-in-out infinite}
+    @keyframes pulse{50%{opacity:.35}}
+    .recbtn{min-height:56px;font-size:18px;font-weight:700}
+    .rec .recbtn{background:var(--rec);border-color:var(--rec);color:#fff}
+    .meters{display:grid;gap:18px;align-content:center}
+    .meter{display:grid;grid-template-columns:5.5em minmax(0,1fr);gap:12px;align-items:center}
+    .scale{position:relative;height:28px;border-radius:4px;background:repeating-linear-gradient(90deg,var(--line) 0 1px,transparent 1px 10%) , var(--bg);border:1px solid var(--line);overflow:hidden}
+    .scale i{position:absolute;inset:0 auto 0 0;width:0;background:color-mix(in srgb,var(--ink) 75%,transparent);transition:width .15s}
+    .scale b{position:absolute;top:-2px;bottom:-2px;width:3px;left:0;background:var(--accent);transition:left .15s}
+    .prog{height:8px;border-radius:4px;background:var(--line);overflow:hidden;margin-top:8px}.prog i{display:block;height:100%;width:0;background:var(--accent);transition:width .3s}
+    .lines{list-style:none;margin:16px 0 0;padding:0;display:grid;gap:2px}
+    .lines li{display:grid;grid-template-columns:4em 4.5em minmax(0,1fr);gap:10px;padding:6px 0;border-top:1px solid var(--line)}
+    .lines time{color:var(--mute);font-variant-numeric:tabular-nums;white-space:nowrap}
+    .who{font-weight:700}.who.Others{color:var(--accent)}
+    @media(max-width:700px){.deck{grid-template-columns:minmax(0,1fr)}.lines li{grid-template-columns:3.5em minmax(0,1fr)}.lines .who{grid-column:2}.lines li span:last-child{grid-column:1/-1}}
+    </style>
+    <section id="v-record">
+      <div id="deck" class="deck">
+        <div class="readout card">
+          <div class="state" id="state"><span class="dot"></span><span id="state-txt">Ready</span></div>
+          <div class="clock" id="clock">00:00</div>
+          <label class="small mute" for="title">Meeting title</label>
+          <input id="title" placeholder="Weekly sync" maxlength="80">
+          <button id="rec-btn" class="recbtn primary">Start recording</button>
+          <span class="small mute">Shortcut: Ctrl+Shift+M</span>
+        </div>
+        <div class="meters card">
+          <div class="meter"><b>You</b><div class="scale" id="m-You"><i></i><b></b></div></div>
+          <div class="meter"><b>Others</b><div class="scale" id="m-Others"><i></i><b></b></div></div>
+          <div id="proc" class="hide"><span id="proc-txt">Transcribing</span><div class="prog"><i id="proc-bar"></i></div></div>
+          <div id="rec-notes"></div>
+        </div>
+      </div>
+      <ol class="lines" id="live" aria-live="polite"></ol>
+      <p id="live-empty" class="mute">The live transcript shows here while you record. A more accurate transcript and the summary follow after you stop.</p>
+    </section>
+
+    <style>
+    .split{display:grid;grid-template-columns:minmax(0,320px) minmax(0,1fr);gap:16px;align-items:start}
+    .list{list-style:none;margin:0;padding:0;display:grid;gap:6px}
+    .list button{width:100%;text-align:left;display:grid;gap:2px;padding:10px 12px;min-height:56px}
+    .list button[aria-current=true]{border-color:var(--ink)}
+    .list .flag{color:var(--rec);font-size:14px}
+    .meeting h2{font-size:clamp(26px,3.5vw,36px);margin-bottom:4px}
+    .meeting h3{font-size:18px;margin:18px 0 6px}
+    .meeting ul{margin:0;padding-left:20px}
+    .acts{list-style:none;padding:0!important;display:grid;gap:6px}
+    .acts li{display:grid;grid-template-columns:auto minmax(0,1fr);gap:10px;align-items:baseline}
+    .owner{font-weight:700;white-space:nowrap}.owner.none{color:var(--mute);font-weight:400}
+    .tools{display:flex;flex-wrap:wrap;gap:8px;margin:12px 0}
+    .meeting details{margin-top:18px}.meeting summary{cursor:pointer;font-weight:500;min-height:32px}
+    @media(max-width:900px){.split{grid-template-columns:minmax(0,1fr)}}
+    </style>
+    <section id="v-meetings" class="hide">
+      <div class="split">
+        <div><ul class="list" id="mlist"></ul><p id="mlist-empty" class="mute hide">No meetings yet.</p></div>
+        <article class="meeting card" id="meeting"><p class="mute">Pick a meeting.</p></article>
+      </div>
+    </section>
+
+    <style>
+    .form{display:grid;gap:14px;max-width:720px}
+    .form label{display:grid;gap:4px;font-weight:500}
+    .check{display:flex!important;gap:10px;align-items:center}.check input{width:22px;min-height:22px}
+    </style>
+    <section id="v-settings" class="hide">
+      <form class="form card" id="settings-form">
+        <label>Meetings folder<input id="s-root"></label>
+        <label>Language<select id="s-lang"><option value="auto">Automatic (Dutch, English or mixed)</option><option value="nl">Dutch</option><option value="en">English</option></select></label>
+        <label>Final transcript model<select id="s-stt"></select></label>
+        <label>Summary model<select id="s-llm"></select></label>
+        <label class="check"><input type="checkbox" id="s-del">Move the audio to the Recycle Bin after a summary is saved</label>
+        <div class="row"><button class="primary" type="submit">Save</button><span id="s-saved" class="mute small" aria-live="polite"></span></div>
+        <div class="row"><button type="button" id="perm-btn">Tray icon, shortcut and notifications</button></div>
+      </form>
+    </section>
+  </div>
+</div>
+
+<style>
+.overlay{position:fixed;inset:0;background:color-mix(in srgb,#000 45%,transparent);display:grid;place-items:center;padding:16px;z-index:9}
+.overlay .card{max-width:520px}
+.overlay h2{font-size:26px;margin-bottom:8px}
+</style>
+<div id="consent" class="overlay hide" role="dialog" aria-modal="true" aria-labelledby="consent-h">
+  <div class="card">
+    <h2 id="consent-h">Before your first recording</h2>
+    <p>Meeting Notes records your microphone and everything your PC plays, so it captures the other people in the call. In many places, including the Netherlands, you should tell them you are recording. A red dot shows while recording is on.</p>
+    <div class="row"><button id="consent-ok" class="primary">I'll let people know</button><button id="consent-no">Not now</button></div>
+  </div>
+</div>
+
+<script>
+{
+/*LOGIC*/
+
+const $ = (id) => document.getElementById(id);
+const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
+const S = { D: null, home: "", settings: { ...DEFAULT_SETTINGS }, proc: null, t0: 0, tick: 0, dir: "", stderr: "", busy: false, current: null };
+const demo = location.hash === "#demo";
+const P = (rel) => `${S.home}/MeetingTranscriber/${rel}`;
+const expand = (p) => p.replace(/^~(?=[\\/]|$)/, S.home);
+const exe = (n) => P(`bin/${n}${S.win ? ".exe" : ""}`);
+const notice = (box, text, isErr) => { const n = el("div", "notice" + (isErr ? " err" : ""), text); $(box).append(n); return n; };
+
+// ---------- install gate and access ----------
+async function boot() {
+  S.D = demo ? fakeDesktop() : await window.claude?.use?.("desktop").catch(() => null);
+  $("demo-tag").classList.toggle("hide", !demo);
+  if (!S.D?.fs) return showGate();
+  $("app").classList.remove("hide");
+  S.D.app?.dock?.setIcon(appIcon()).catch(() => {});
+  const st = await S.D.permissions.state().catch(() => ({}));
+  if (st["full-access"] !== "granted") { $("access").classList.remove("hide"); if (st["full-access"] === "denied") $("access-manage").classList.remove("hide"); return; }
+  await start();
+}
+async function showGate() {
+  $("gate").classList.remove("hide");
+  const inst = S.D?.install;
+  const state = await inst?.state().catch(() => "unavailable");
+  const btn = $("gate-btn");
+  if (state === "available" || (state === "installed" && inst.open)) {
+    btn.textContent = state === "installed" ? "Open app" : "Install as app";
+    btn.classList.remove("hide");
+    btn.onclick = () => inst[state === "installed" ? "open" : "request"]().catch(console.error);
+  }
+}
+$("access-btn").onclick = async () => {
+  const st = await S.D.permissions.request(["full-access"]).catch(() => ({}));
+  if (st["full-access"] === "granted") { $("access").classList.add("hide"); await start(); }
+  else $("access-manage").classList.remove("hide");
+};
+$("access-manage").onclick = () => S.D.permissions.manage().catch(console.error);
+
+async function start() {
+  S.home = (await S.D.os.homedir()).replace(/\\/g, "/");
+  S.win = (await S.D.os.platform()) === "win32";
+  S.settings = { ...DEFAULT_SETTINGS, ...(await readJson(P("settings.json"))) };
+  fillSettings();
+  await extras(false);
+  await checkSetup();
+  await loadMeetings();
+}
+async function readJson(path) { try { return JSON.parse(await S.D.fs.readFile(path, "utf8")); } catch { return {}; } }
+async function saveSettings() { await S.D.fs.mkdir(P(""), { recursive: true }); await S.D.fs.writeFile(P("settings.json"), JSON.stringify(S.settings, null, 2), "utf8"); }
+
+// Tray, shortcut, notifications: only asked for from a click (Settings), used when granted.
+async function extras(ask) {
+  const want = ["menu-bar", "shortcuts", "notifications"];
+  const st = ask ? await S.D.permissions.request(want).catch(() => ({})) : await S.D.permissions.state().catch(() => ({}));
+  S.notify = st.notifications === "granted";
+  if (st["menu-bar"] === "granted") { S.tray = true; setTray(); }
+  if (st.shortcuts === "granted" && !S.shortcut) S.shortcut = await S.D.globalShortcut.register("Control+Shift+M", toggleRecording).catch(() => false);
+}
+$("perm-btn").onclick = () => extras(true);
+function setTray() {
+  if (!S.tray) return;
+  const rec = !!S.proc && !S.busy;
+  S.D.tray.set({ icon: dotIcon(rec ? "#e0262b" : "#7a7d83"), iconIsTemplate: false, toolTip: rec ? "Recording" : "Meeting Notes",
+    menu: [{ label: rec ? "Stop recording" : "Start recording", click: toggleRecording }, { label: "Show", click: () => S.D.window.show() }] }).catch(() => {});
+}
+function dotIcon(color) { const c = document.createElement("canvas"); c.width = c.height = 32; const g = c.getContext("2d"); g.fillStyle = color; g.beginPath(); g.arc(16, 16, 11, 0, 7); g.fill(); return c.toDataURL("image/png"); }
+function appIcon() {
+  const c = document.createElement("canvas"); c.width = c.height = 256; const g = c.getContext("2d");
+  const grad = g.createLinearGradient(0, 0, 0, 256); grad.addColorStop(0, "#f2f3f5"); grad.addColorStop(1, "#c9cbcf");
+  g.fillStyle = grad; g.beginPath(); g.roundRect(8, 8, 240, 240, 52); g.fill();
+  g.fillStyle = "#111214"; g.fillRect(40, 150, 176, 14); for (let i = 0; i <= 8; i++) g.fillRect(40 + i * 21.5, 128, 3, 22);
+  g.fillStyle = "#ff4f00"; g.fillRect(150, 100, 8, 84);
+  g.fillStyle = "#e0262b"; g.beginPath(); g.arc(78, 78, 26, 0, 7); g.fill();
+  return c.toDataURL("image/png");
+}
+
+// ---------- setup ----------
+async function checkSetup() {
+  const ex = (p) => S.D.fs.exists(p).catch(() => false);
+  const m = (f) => P(`models/${f}`);
+  const has = { engine: await ex(exe("mt-spike")), worker: await ex(exe("mt-llm-worker")),
+    sttModel: await ex(m(S.settings.sttModel)), liveModel: await ex(m(S.settings.liveModel)), llmModel: await ex(m(S.settings.llmModel)) };
+  const st = setupStatus(has);
+  S.ready = st.ready;
+  $("setup").classList.toggle("hide", st.ready);
+  $("rec-btn").disabled = !st.ready;
+  const list = $("setup-list"); list.replaceChildren();
+  const names = { engine: "Recording engine (mt-spike)", worker: "Summary helper (mt-llm-worker)", sttModel: S.settings.sttModel, liveModel: S.settings.liveModel, llmModel: S.settings.llmModel };
+  for (const k of st.missing) {
+    const li = el("li"); li.append(el("span", "", names[k]));
+    const model = MODELS.find((x) => x.file === names[k]);
+    if (model) {
+      const bar = el("div", "bar"); bar.append(el("i")); const b = el("button", "", `Download ${model.sizeMB >= 1000 ? (model.sizeMB / 1000).toFixed(1) + " GB" : model.sizeMB + " MB"}`);
+      b.onclick = () => download(model, b, bar.firstChild); li.append(bar, b);
+    }
+    list.append(li);
+  }
+  $("build").classList.toggle("hide", has.engine && has.worker);
+  $("src").value = S.settings.sourceDir;
+}
+function download(model, btn, bar) {
+  btn.disabled = true; btn.textContent = "Downloading…";
+  const dest = P(`models/${model.file}`), part = dest + ".part";
+  S.D.fs.mkdir(P("models"), { recursive: true }).then(() => {
+    const p = S.D.childProcess.spawn(S.win ? "curl.exe" : "curl", ["-L", "--fail", "--progress-bar", "-o", part, model.url]);
+    p.stderr.on("data", (d) => { const m = [...d.matchAll(/(\d+(?:\.\d+)?)%/g)].pop(); if (m) bar.style.width = m[1] + "%"; });
+    p.on("error", (e) => { btn.disabled = false; btn.textContent = "Retry"; notice("setup", `Download failed: ${e.message}`, true); });
+    p.on("exit", async (code) => {
+      const size = code === 0 ? (await S.D.fs.stat(part).catch(() => ({ size: 0 }))).size : 0;
+      if (code === 0 && size > model.sizeMB * 1e6 * 0.5) { await S.D.fs.rename(part, dest); checkSetup(); }
+      else { btn.disabled = false; btn.textContent = "Retry"; notice("setup", `Download of ${model.file} failed (exit ${code}). Check your connection and try again.`, true); }
+    });
+  });
+}
+$("build-btn").onclick = () => {
+  const src = $("src").value.trim().replace(/\\/g, "/").replace(/\/$/, "");
+  if (!src) return $("src").focus();
+  S.settings.sourceDir = src; saveSettings();
+  const log = $("build-log"); log.classList.remove("hide"); log.textContent = "";
+  $("build-btn").disabled = true;
+  const add = (d) => { log.textContent = (log.textContent + d).slice(-20000); log.scrollTop = log.scrollHeight; };
+  const p = S.D.childProcess.spawn("cargo", ["build", "--release", "-p", "mt-spike", "-p", "mt-llm-worker"], { cwd: src, shell: true });
+  p.stdout.on("data", add); p.stderr.on("data", add);
+  p.on("error", (e) => { add(`\n${e.message}\n`); $("build-btn").disabled = false; });
+  p.on("exit", async (code) => {
+    $("build-btn").disabled = false;
+    if (code !== 0) return add(`\nBuild failed (exit ${code}). Is Rust installed? See README in the source folder.\n`);
+    await S.D.fs.mkdir(P("bin"), { recursive: true });
+    for (const n of ["mt-spike", "mt-llm-worker"]) await S.D.fs.copyFile(`${src}/target/release/${n}${S.win ? ".exe" : ""}`, exe(n));
+    add("\nEngine installed.\n"); checkSetup();
+  });
+};
+
+// ---------- recording ----------
+function toggleRecording() { if (S.busy) return; S.proc ? stopRecording() : startRecording(); }
+$("rec-btn").onclick = toggleRecording;
+$("consent-ok").onclick = async () => { $("consent").classList.add("hide"); S.settings.consented = true; await saveSettings(); startRecording(); };
+$("consent-no").onclick = () => $("consent").classList.add("hide");
+
+const engineArgs = (extra) => [...extra, "--lang", S.settings.lang];
+function startRecording() {
+  if (!S.ready) return;
+  if (!S.settings.consented) { S.D.window.show().catch(() => {}); return $("consent").classList.remove("hide"); }
+  const title = sanitizeTitle($("title").value.trim() || "Meeting");
+  const m = (f) => P(`models/${f}`);
+  $("live").replaceChildren(); $("rec-notes").replaceChildren(); $("live-empty").classList.add("hide");
+  S.stderr = ""; S.dir = "";
+  const p = S.D.childProcess.spawn(exe("mt-spike"), engineArgs(["record", "--root", expand(S.settings.meetingsRoot), "--title", title,
+    "--live-model", m(S.settings.liveModel), "--base-model", m(S.settings.baseModel), "--json"]));
+  S.proc = p; S.t0 = Date.now();
+  wire(p, onRecordEvent, (code) => {
+    clearInterval(S.tick); S.proc = null; setRecUi(false);
+    if (!S.dir || !S.saved) notice("rec-notes", `Recording stopped unexpectedly (exit ${code}). ${S.stderr.trim().split("\n").pop() || ""}`, true);
+  });
+  S.saved = false;
+  setRecUi(true);
+  S.tick = setInterval(() => { $("clock").textContent = formatClock(Date.now() - S.t0); }, 250);
+}
+function stopRecording() { if (!S.proc) return; $("state-txt").textContent = "Stopping…"; $("rec-btn").disabled = true; S.proc.stdin.write("stop\n").catch(() => S.proc?.kill()); }
+function setRecUi(on) {
+  $("deck").classList.toggle("rec", on);
+  $("state-txt").textContent = on ? "Recording" : "Ready";
+  $("rec-btn").textContent = on ? "Stop recording" : "Start recording";
+  $("rec-btn").disabled = !S.ready || S.busy; $("title").disabled = on;
+  if (!on) { for (const w of ["You", "Others"]) meter(w, 0); }
+  setTray();
+}
+function wire(p, onEvent, onExit) {
+  const sp = new LineSplitter();
+  p.stdout.on("data", (d) => { for (const l of sp.push(d)) { const e = parseEvent(l); if (e) onEvent(e); } });
+  p.stderr.on("data", (d) => { S.stderr = (S.stderr + d).slice(-4000); });
+  p.on("error", (e) => notice("rec-notes", `Could not start the engine: ${e.message}`, true));
+  p.on("exit", onExit);
+}
+function meter(who, rms) {
+  const pct = Math.max(0, Math.min(100, (20 * Math.log10(Math.max(rms, 1e-5)) + 60) / 60 * 100));
+  const s = $(`m-${who}`); s.firstChild.style.width = pct + "%"; s.lastChild.style.left = `calc(${pct}% - 2px)`;
+}
+function onRecordEvent(e) {
+  if (e.event === "recording") S.dir = e.dir;
+  else if (e.event === "level") meter(e.track, e.rms);
+  else if (e.event === "live") addLine(e);
+  else if (e.event === "device") notice("rec-notes", e.state === "lost" ? `${e.track}: audio device disconnected. Recording continues and reconnects automatically.` : `${e.track}: audio device back.`);
+  else if (e.event === "live_level") notice("rec-notes", e.note || `Live preview simplified to keep up (${e.level}). The full transcript after Stop is not affected.`);
+  else if (e.event === "saved") { S.saved = true; finalize(e.dir); }
+  else if (e.event === "error") notice("rec-notes", e.message, true);
+}
+function addLine(e) {
+  const li = el("li"); const t = el("time", "", formatClock(e.start_ms));
+  li.append(t, el("span", `who ${e.track === "Others" ? "Others" : "You"}`, e.track), el("span", "", e.text));
+  $("live").append(li); li.scrollIntoView({ block: "nearest" });
+}
+
+// ---------- after Stop / re-run ----------
+function finalize(dir, then) {
+  const m = (f) => P(`models/${f}`);
+  S.busy = true; $("rec-btn").disabled = true; setTray();
+  $("proc").classList.remove("hide"); $("proc-txt").textContent = "Transcribing"; $("proc-bar").style.width = "0";
+  const p = S.D.childProcess.spawn(exe("mt-spike"), engineArgs(["finalize", dir, "--stt-model", m(S.settings.sttModel),
+    "--llm-model", m(S.settings.llmModel), "--llm-worker", exe("mt-llm-worker"), "--json"]));
+  let done = null;
+  wire(p, (e) => {
+    if (e.event === "progress") { $("proc-txt").textContent = { transcribing: "Transcribing", summarizing: "Summarizing", writing: "Saving" }[e.phase] || e.phase; $("proc-bar").style.width = e.pct + "%"; }
+    else if (e.event === "finished") done = e;
+    else if (e.event === "error") notice("rec-notes", e.message, true);
+  }, async () => {
+    S.busy = false; $("proc").classList.add("hide"); setRecUi(!!S.proc);
+    if (!done) { notice("rec-notes", "Processing did not finish. The audio is kept; use Finish in Meetings to try again.", true); await loadMeetings(); return; }
+    if (S.settings.deleteAudio && done.outcome === "Complete") for (const f of ["mic.wav", "system.wav"]) await S.D.shell.trashItem(`${dir}/${f}`).catch(() => {});
+    if (S.notify) S.D.notification.show({ body: done.outcome === "Complete" ? "Your meeting summary is ready." : "Your meeting is saved. The summary needs another try." }).catch(() => {});
+    await loadMeetings(dir.split(/[\\/]/).pop());
+    if (!then) tab("meetings");
+  });
+}
+
+// ---------- meetings ----------
+async function loadMeetings(select) {
+  const root = expand(S.settings.meetingsRoot);
+  const dirs = await S.D.fs.readdir(root).catch(() => []);
+  const entries = [];
+  for (const d of dirs) entries.push({ name: d.name, isDirectory: d.isDirectory, files: d.isDirectory ? (await S.D.fs.readdir(`${root}/${d.name}`).catch(() => [])).map((f) => f.name) : [] });
+  const list = listMeetings(entries);
+  $("mlist-empty").classList.toggle("hide", list.length > 0);
+  $("mlist").replaceChildren(...list.map((mt) => {
+    const li = el("li"), b = el("button"); b.dataset.name = mt.name;
+    b.append(el("b", "", mt.title), el("span", "small mute", mt.started.toLocaleString([], { dateStyle: "medium", timeStyle: "short" })));
+    if (mt.unfinished) b.append(el("span", "flag", "Not processed yet"));
+    b.onclick = () => openMeeting(mt); li.append(b); return li;
+  }));
+  const pick = list.find((m) => m.name === select) || (S.current && list.find((m) => m.name === S.current.name));
+  if (pick) openMeeting(pick);
+}
+async function openMeeting(mt) {
+  S.current = mt;
+  for (const b of $("mlist").querySelectorAll("button")) b.setAttribute("aria-current", b.dataset.name === mt.name);
+  const dir = `${expand(S.settings.meetingsRoot)}/${mt.name}`;
+  const box = $("meeting"); box.replaceChildren();
+  box.append(el("h2", "", mt.title), el("p", "mute small", mt.started.toLocaleString([], { dateStyle: "full", timeStyle: "short" })));
+  const tools = el("div", "tools"); box.append(tools);
+  const btn = (label, fn, primary) => { const b = el("button", primary ? "primary" : "", label); b.onclick = fn; tools.append(b); return b; };
+  if (mt.unfinished) {
+    box.append(el("p", "", "This meeting was recorded but not processed (the app was closed or something failed)."));
+    btn("Finish", () => finalize(dir, true), true).disabled = S.busy;
+    btn("Open folder", () => S.D.shell.openPath(dir).catch(() => {}));
+    return;
+  }
+  const md = parseMeetingMd(await S.D.fs.readFile(`${dir}/meeting.md`, "utf8").catch(() => ""));
+  box.children[1].textContent += md.meta ? ` · ${md.meta}` : "";
+  if (md.draft) box.append(el("div", "notice", "Draft transcript from the live preview: the final transcription failed."));
+  if (md.failed) box.append(el("div", "notice err", "The summary failed. Try again with the button below."));
+  if (md.noSpeech) box.append(el("p", "mute", "No speech was detected in this recording."));
+  const copyText = () => [mt.title, "", md.summaryMd.replace(/^_.*_$/m, "").trim(), "", "Action items:", ...md.actionItems.map((a) => `- ${a.owner || "(no owner)"}: ${a.task}${a.due ? ` (${a.due})` : ""}`)].join("\n");
+  const cp = btn("Copy summary", () => navigator.clipboard.writeText(copyText()).then(() => { cp.textContent = "Copied"; setTimeout(() => (cp.textContent = "Copy summary"), 1500); }).catch(() => {}), true);
+  btn("Open folder", () => S.D.shell.openPath(dir).catch(() => {}));
+  btn("Transcribe and summarize again", () => finalize(dir, true)).disabled = S.busy;
+  const rn = el("div", "row"); const ri = el("input"); ri.value = mt.title; ri.setAttribute("aria-label", "New title");
+  const rb = el("button", "", "Rename"); rn.append(ri, rb); rb.onclick = async () => {
+    const name = `${mt.name.slice(0, 15)} ${sanitizeTitle(ri.value.trim())}`;
+    if (name === mt.name) return;
+    const root = expand(S.settings.meetingsRoot);
+    if (await S.D.fs.exists(`${root}/${name}`)) return notice("meeting", "A meeting with that name already exists.", true);
+    await S.D.fs.rename(`${root}/${mt.name}`, `${root}/${name}`).then(() => loadMeetings(name)).catch((e) => notice("meeting", `Rename failed: ${e.message}`, true));
+  };
+  for (const line of md.summaryMd.split("\n")) {
+    if (line.startsWith("### ")) box.append(el("h3", "", line.slice(4)));
+    else if (line.startsWith("- ")) { let ul = box.lastElementChild; if (ul?.tagName !== "UL") box.append(ul = el("ul")); ul.append(el("li", "", line.slice(2))); }
+  }
+  if (md.actionItems.length) {
+    box.append(el("h3", "", "Action items"));
+    const ul = el("ul", "acts");
+    for (const a of md.actionItems) { const li = el("li"); li.append(el("span", a.owner ? "owner" : "owner none", a.owner || "No owner"), el("span", "", a.task + (a.due ? ` · ${a.due}` : ""))); ul.append(li); }
+    box.append(ul);
+  }
+  if (md.transcript.length) {
+    const det = el("details"); det.append(el("summary", "", `Transcript (${md.transcript.length} lines)`));
+    const ol = el("ol", "lines"); for (const t of md.transcript) { const li = el("li"); li.append(el("time", "", t.time), el("span", `who ${t.who}`, t.who), el("span", "", t.text)); ol.append(li); }
+    det.append(ol); box.append(det);
+  }
+  box.append(el("h3", "", "Rename"), rn);
+}
+
+// ---------- settings and tabs ----------
+function fillSettings() {
+  const opts = (sel, key, val) => { $(sel).replaceChildren(...MODELS.filter((m) => m.key === key).map((m) => { const o = el("option", "", m.label); o.value = m.file; o.selected = m.file === val; return o; })); };
+  $("s-root").value = S.settings.meetingsRoot; $("s-lang").value = S.settings.lang; $("s-del").checked = S.settings.deleteAudio;
+  opts("s-stt", "stt", S.settings.sttModel); opts("s-llm", "llm", S.settings.llmModel);
+}
+$("settings-form").onsubmit = async (ev) => {
+  ev.preventDefault();
+  Object.assign(S.settings, { meetingsRoot: $("s-root").value.trim() || DEFAULT_SETTINGS.meetingsRoot, lang: $("s-lang").value, sttModel: $("s-stt").value, llmModel: $("s-llm").value, deleteAudio: $("s-del").checked });
+  await saveSettings().then(() => ($("s-saved").textContent = "Saved")).catch((e) => ($("s-saved").textContent = `Not saved: ${e.message}`));
+  await checkSetup(); await loadMeetings();
+};
+function tab(name) {
+  for (const b of document.querySelectorAll("nav button")) b.setAttribute("aria-current", b.dataset.tab === name);
+  for (const v of ["record", "meetings", "settings"]) $(`v-${v}`).classList.toggle("hide", v !== name);
+}
+for (const b of document.querySelectorAll("nav button")) b.onclick = () => tab(b.dataset.tab);
+
+// ---------- demo: a fake desktop with sample data, for checking the screens in a browser ----------
+function fakeDesktop() {
+  const files = new Map();
+  const H = "C:/Users/hugo", R = `${H}/Documents/Meetings`;
+  const put = (p, c) => files.set(p, c);
+  for (const f of ["bin/mt-spike.exe", "bin/mt-llm-worker.exe", "models/ggml-small-q5_1.bin", "models/ggml-base-q5_1.bin", "models/ggml-large-v3-turbo-q5_0.bin", "models/Qwen3-4B-Q4_K_M.gguf"]) put(`${H}/MeetingTranscriber/${f}`, "x");
+  put(`${H}/MeetingTranscriber/settings.json`, JSON.stringify({ consented: true }));
+  put(`${R}/2026-12-04 1400 Planning New Era 5/meeting.md`, "# Planning New Era 5 — 2026-12-04 14:00\nDuration: 00:48 · Language: nl\n\n## Summary\n\n### Venue and date\n- Two venues still open; the hall in Tilburg Noord is cheaper but smaller\n- Saturday 14 March is the preferred date\n- Decision: book the Noord hall if it holds 250 people\n\n### Judges\n- Three judges wanted, one from outside the Netherlands\n- Travel budget is tight\n\n## Action items\n\n- [ ] Petra: Call the venue about capacity (Friday)\n- [ ] Hugo: Shortlist five judges\n- [ ] (no owner): Update the sponsor deck\n\n## Transcript\n\n[00:00:04] You: Goedemiddag allemaal, zullen we beginnen?\n[00:00:09] Others: Ja, eerst de locatie.\n[00:01:12] Others: De zaal in Noord is goedkoper maar kleiner.\n");
+  put(`${R}/2026-12-04 1400 Planning New Era 5/mic.wav`, "x");
+  put(`${R}/2026-12-05 0930 Weekly sync/mic.wav`, "x"); put(`${R}/2026-12-05 0930 Weekly sync/system.wav`, "x");
+  const ls = (dir) => { const out = new Map(); for (const k of files.keys()) if (k.startsWith(dir + "/")) { const [n, ...rest] = k.slice(dir.length + 1).split("/"); out.set(n, rest.length > 0); } return [...out].map(([name, isDir]) => ({ name, isDirectory: isDir, isFile: !isDir, isSymbolicLink: false })); };
+  const ok = (v) => Promise.resolve(v);
+  const proc = (script) => {
+    const h = { out: [], err: [], exit: [] }; let stopped = false;
+    const p = { stdout: { on: (_, f) => h.out.push(f) }, stderr: { on: (_, f) => h.err.push(f) }, on: (ev, f) => { if (ev === "exit") h.exit.push(f); }, pid: ok(1),
+      stdin: { write: (d) => { if (d.startsWith("stop")) stopped = true; return ok(); }, end: () => ok() }, kill: () => { stopped = true; return ok(); } };
+    script((o) => h.out.forEach((f) => f(JSON.stringify(o) + "\n")), () => stopped, (c) => h.exit.forEach((f) => f(c, null)));
+    return p;
+  };
+  const say = [["You", "Goedemorgen, zullen we beginnen met de planning?"], ["Others", "Ja. Eerst de deadline voor de subsidieaanvraag."], ["Others", "Die is vrijdag, dus we moeten donderdag de begroting hebben."], ["You", "Oké, ik stuur de begroting woensdag rond."]];
+  return {
+    fs: { exists: (p) => ok(files.has(p) || ls(p).length > 0), readFile: (p) => files.has(p) ? ok(files.get(p)) : Promise.reject(new Error("ENOENT")), writeFile: (p, c) => ok(put(p, c)), mkdir: () => ok(), readdir: (p) => ok(ls(p)), stat: () => ok({ size: 1e9 }), rename: (a, b) => { for (const k of [...files.keys()]) if (k.startsWith(a)) { files.set(b + k.slice(a.length), files.get(k)); files.delete(k); } return ok(); }, copyFile: () => ok() },
+    os: { homedir: () => ok(H), platform: () => ok("win32") },
+    permissions: { state: () => ok({ "full-access": "granted", "menu-bar": "granted", notifications: "granted", shortcuts: "granted" }), request: () => ok({ "full-access": "granted" }), manage: () => ok() },
+    window: { show: () => ok() }, tray: { set: () => ok(true) }, globalShortcut: { register: () => ok(true) }, notification: { show: () => ok() },
+    shell: { openPath: () => ok(), trashItem: () => ok() }, app: { dock: { setIcon: () => ok({ written: false }) } },
+    childProcess: { spawn: (cmd, args) => proc((emit, stopped, exit) => {
+      if (args[0] === "record") {
+        const dir = `${R}/2026-12-05 1030 ${args[args.indexOf("--title") + 1]}`; emit({ event: "recording", dir }); let i = 0;
+        const t = setInterval(() => {
+          emit({ event: "level", track: "You", rms: Math.random() * 0.2 }); emit({ event: "level", track: "Others", rms: Math.random() * 0.15 });
+          if (i % 6 === 5 && say[(i / 6) | 0]) { const [track, text] = say[(i / 6) | 0]; emit({ event: "live", track, start_ms: i * 500, text }); }
+          i++; if (stopped()) { clearInterval(t); put(`${dir}/mic.wav`, "x"); emit({ event: "saved", dir }); exit(0); }
+        }, 500);
+      } else if (args[0] === "finalize") {
+        const dir = args[1]; let pct = 0;
+        const t = setInterval(() => { pct += 20; emit({ event: "progress", phase: pct <= 60 ? "transcribing" : "summarizing", pct: Math.min(pct, 100) });
+          if (pct >= 120) { clearInterval(t); const name = dir.split("/").pop(); put(`${dir}/meeting.md`, `# ${name.slice(16)} — ${name.slice(0, 10)} ${name.slice(11, 13)}:${name.slice(13, 15)}\nDuration: 00:02 · Language: nl\n\n## Summary\n\n### Grant application\n- Deadline is Friday\n- Budget must be ready Thursday\n\n## Action items\n\n- [ ] Hugo: Send the budget round (Wednesday)\n\n## Transcript\n\n` + say.map(([w, s], i) => `[00:00:0${i * 2}] ${w}: ${s}`).join("\n") + "\n"); emit({ event: "finished", dir, outcome: "Complete", seconds: 3 }); exit(0); } }, 400);
+      }
+    }) },
+  };
+}
+
+boot();
+}
+</script>
+</body>
+</html>
