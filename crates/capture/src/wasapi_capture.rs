@@ -6,7 +6,6 @@ use crate::CaptureEvent;
 use anyhow::{anyhow, Context, Result};
 use crossbeam_channel::Sender;
 use mt_core::types::Track;
-use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -17,7 +16,10 @@ use wasapi::{AudioCaptureClient, AudioClient, Device, DeviceCollection, Directio
 /// Windows converts every device to this format for us (autoconvert).
 const RATE: u32 = 48_000;
 const CHANNELS: u16 = 2;
-const BUFFER_HNS: i64 = 1_000_000; // 100 ms
+/// 2 s device buffer: a disk or antivirus stall on the capture thread shorter than
+/// this loses nothing (polling mode, so no latency cost).
+const BUFFER_HNS: i64 = 20_000_000;
+const BYTES_PER_FRAME: usize = 4 * CHANNELS as usize;
 const POLL: Duration = Duration::from_millis(10);
 const REATTACH_EVERY: Duration = Duration::from_secs(2);
 
@@ -44,10 +46,16 @@ pub struct CaptureHandle {
 impl CaptureHandle {
     pub fn stop(self) -> Result<()> {
         self.stop.store(true, Ordering::SeqCst);
+        // Join every thread before reporting, so one failed track never leaves
+        // the other one unfinished.
+        let mut first_err = None;
         for t in self.threads {
-            t.join().map_err(|_| anyhow!("capture thread panicked"))??;
+            let r = t.join().map_err(|_| anyhow!("capture thread panicked")).and_then(|r| r);
+            if let Err(e) = r {
+                first_err.get_or_insert(e);
+            }
         }
-        Ok(())
+        first_err.map_or(Ok(()), Err)
     }
 }
 
@@ -98,14 +106,18 @@ fn open(src: &Source) -> Result<(AudioClient, AudioCaptureClient)> {
 }
 
 /// Read everything the device has buffered. Err = device lost.
-fn drain(capture: &AudioCaptureClient, bytes: &mut VecDeque<u8>, out: &mut Vec<f32>) -> Result<()> {
-    while matches!(capture.get_next_packet_size()?, Some(n) if n > 0) {
-        capture.read_from_device_to_deque(bytes)?;
-    }
+/// Uses `read_from_device` (errors propagate) rather than `read_from_device_to_deque`,
+/// which unwraps ReleaseBuffer and panics when a device disappears mid-read.
+fn drain(capture: &AudioCaptureClient, bytes: &mut Vec<u8>, out: &mut Vec<f32>) -> Result<()> {
     out.clear();
-    while bytes.len() >= 4 {
-        let b = [bytes.pop_front().unwrap(), bytes.pop_front().unwrap(), bytes.pop_front().unwrap(), bytes.pop_front().unwrap()];
-        out.push(f32::from_le_bytes(b));
+    while let Some(frames) = capture.get_next_packet_size()? {
+        if frames == 0 {
+            break;
+        }
+        bytes.resize(frames as usize * BYTES_PER_FRAME, 0);
+        let (read, _info) = capture.read_from_device(bytes)?;
+        let n = read as usize * BYTES_PER_FRAME;
+        out.extend(bytes[..n].chunks_exact(4).map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]])));
     }
     Ok(())
 }
@@ -116,7 +128,7 @@ fn run(track: Track, src: Source, path: PathBuf, events: Sender<CaptureEvent>,
     raise_thread_priority();
     let mut writer = TrackWriter::new(track, &path, RATE, CHANNELS, events.clone())
         .with_context(|| format!("open {}", path.display()))?;
-    let mut bytes = VecDeque::new();
+    let mut bytes = Vec::new();
     let mut samples = Vec::new();
     let mut lost = false;
     let mut last_try = Instant::now() - REATTACH_EVERY;
