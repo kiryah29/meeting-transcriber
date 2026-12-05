@@ -1,0 +1,16 @@
+[package]
+name = "mt-capture"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+mt-core = { path = "../core" }
+anyhow = "1"
+crossbeam-channel = "0.5"
+
+[target.'cfg(windows)'.dependencies]
+wasapi = "0.19"
+windows-sys = { version = "0.59", features = ["Win32_System_Threading"] }
+
+[dev-dependencies]
+tempfile = "3"
