@@ -3,6 +3,8 @@ use regex::Regex;
 use std::sync::OnceLock;
 
 const PHRASES: &str = "zeg maar|nou ja|you know|like";
+/// Words that are legitimately doubled ("ik denk dat dat klopt", "had had").
+const VALID_DOUBLES: &[&str] = &["dat", "die", "had", "that"];
 
 struct Rules {
     between_commas: Regex,
@@ -21,7 +23,8 @@ fn rules() -> &'static Rules {
         sentence_start: Regex::new(&format!(r"(?i)(^|[.!?]\s+)(?:{PHRASES})\s*,\s*")).unwrap(),
         fillers: Regex::new(r"(?i)\b(?:uhm|uh|ehm|eh|um)\b,?").unwrap(),
         space_before_punct: Regex::new(r"\s+([.,!?;:])").unwrap(),
-        no_space_after_punct: Regex::new(r"([.!?])(\p{L})").unwrap(),
+        // Only before a capital: "hello.World" is a missing space, "site.com" and "o.a." are not.
+        no_space_after_punct: Regex::new(r"([.!?])(\p{Lu})").unwrap(),
     })
 }
 
@@ -29,7 +32,9 @@ fn collapse_repeats(s: &str) -> String {
     let mut out: Vec<&str> = Vec::new();
     for w in s.split_whitespace() {
         let same = out.last().is_some_and(|p| {
-            p.to_lowercase() == w.to_lowercase() && p.chars().all(|c| c.is_alphanumeric())
+            p.to_lowercase() == w.to_lowercase()
+                && p.chars().all(|c| c.is_alphanumeric())
+                && !VALID_DOUBLES.contains(&w.to_lowercase().as_str())
         });
         if !same {
             out.push(w);
@@ -38,21 +43,28 @@ fn collapse_repeats(s: &str) -> String {
     out.join(" ")
 }
 
+/// "o.a.", "e.g.", "a." — a full stop that does not end a sentence.
+fn is_abbreviation(word: &str) -> bool {
+    let body = word.trim_end_matches('.');
+    body.contains('.') || body.chars().count() == 1
+}
+
+fn upper_first(w: &str) -> String {
+    let mut c = w.chars();
+    c.next().map(|f| f.to_uppercase().chain(c).collect()).unwrap_or_default()
+}
+
+/// Capitalize the first word and words after a sentence end (whitespace-separated).
 fn capitalize_sentences(s: &str) -> String {
-    let mut out = String::with_capacity(s.len());
-    let mut upper_next = true;
-    for c in s.chars() {
-        if upper_next && c.is_alphabetic() {
-            out.extend(c.to_uppercase());
-            upper_next = false;
-        } else {
-            out.push(c);
-        }
-        if matches!(c, '.' | '!' | '?') {
-            upper_next = true;
+    let mut out: Vec<String> = Vec::new();
+    let mut new_sentence = true;
+    for w in s.split(' ') {
+        out.push(if new_sentence { upper_first(w) } else { w.to_string() });
+        if !w.is_empty() {
+            new_sentence = (w.ends_with(['!', '?']) || w.ends_with('.')) && !is_abbreviation(w);
         }
     }
-    out
+    out.join(" ")
 }
 
 pub fn clean_text(s: &str) -> String {
@@ -87,6 +99,16 @@ mod tests {
     #[test]
     fn collapses_repeats() {
         assert_eq!(clean_text("the the plan plan"), "The plan");
+    }
+    #[test]
+    fn keeps_grammatical_doubles() {
+        assert_eq!(clean_text("ik denk dat dat klopt"), "Ik denk dat dat klopt");
+        assert_eq!(clean_text("she had had enough"), "She had had enough");
+    }
+    #[test]
+    fn keeps_urls_and_abbreviations() {
+        assert_eq!(clean_text("kijk op tilburgdanceplatform.com o.a. voor info"),
+                   "Kijk op tilburgdanceplatform.com o.a. voor info");
     }
     #[test]
     fn fixes_spacing_and_capitals() {
