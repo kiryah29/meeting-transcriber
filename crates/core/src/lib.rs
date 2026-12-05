@@ -7,3 +7,4 @@ pub mod summary;
 pub mod markdown;
 pub mod meeting;
 pub mod pipeline;
+pub mod live;
