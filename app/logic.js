@@ -26,7 +26,7 @@ export function parseEvent(line) {
 /** Same rules as the engine's sanitize_title (Windows-safe folder names). */
 export function sanitizeTitle(s) {
   const replaced = Array.from(s)
-    .map((c) => (/[\u0000-\u001f\u007f<>:"/\\|?*]/.test(c) ? "-" : c))
+    .map((c) => (/[\u0000-\u001f\u007f-\u009f<>:"/\\|?*]/.test(c) ? "-" : c))
     .slice(0, 80)
     .join("");
   const trimmed = replaced.replace(/[. ]+$/, "").replace(/^\s+/, "");
@@ -46,17 +46,18 @@ export function parseFolderName(name) {
   return valid ? { started, title: m[6] } : null;
 }
 
-/** Meeting folders from a directory listing, newest first. */
-export function listMeetings(entries) {
+/** Meeting folders from a directory listing, newest first. `recordingName` (the
+ *  folder being recorded right now) is left out so it can't be "finished" early. */
+export function listMeetings(entries, recordingName = "") {
   return entries
-    .filter((e) => e.isDirectory)
+    .filter((e) => e.isDirectory && e.name !== recordingName)
     .map((e) => {
       const p = parseFolderName(e.name);
       if (!p) return null;
       const audio = e.files.includes("mic.wav") || e.files.includes("system.wav");
       const md = e.files.includes("meeting.md");
       if (!audio && !md) return null;
-      return { name: e.name, title: p.title, started: p.started, unfinished: audio && !md };
+      return { name: e.name, title: p.title, started: p.started, unfinished: audio && !md, hasAudio: audio };
     })
     .filter(Boolean)
     .sort((a, b) => b.started - a.started || b.name.localeCompare(a.name));
@@ -105,7 +106,7 @@ export function parseMeetingMd(md) {
   };
 }
 
-const SETUP_KEYS = ["engine", "worker", "sttModel", "liveModel", "llmModel"];
+const SETUP_KEYS = ["engine", "worker", "sttModel", "liveModel", "baseModel", "llmModel"];
 
 /** Which required pieces are missing. `exists` maps each key to true/false. */
 export function setupStatus(exists) {

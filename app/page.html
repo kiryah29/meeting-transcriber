@@ -76,7 +76,10 @@ nav button[aria-current=true]{background:var(--panel);border-color:var(--line)}
       <button id="access-manage" class="hide">Open permissions</button>
     </div>
 
+    <div id="status"><div id="proc" class="card hide" aria-live="polite"><span id="proc-txt">Transcribing</span><div class="prog"><i id="proc-bar"></i></div></div></div>
+
     <style>
+    #status{margin-bottom:12px}
     .setup h2{font-size:24px;margin-bottom:8px}
     .setup ul{list-style:none;padding:0;margin:12px 0;display:grid;gap:10px}
     .setup li{display:flex;flex-wrap:wrap;gap:8px 16px;align-items:center;justify-content:space-between;border-top:1px solid var(--line);padding-top:10px}
@@ -131,7 +134,6 @@ nav button[aria-current=true]{background:var(--panel);border-color:var(--line)}
         <div class="meters card">
           <div class="meter"><b>You</b><div class="scale" id="m-You"><i></i><b></b></div></div>
           <div class="meter"><b>Others</b><div class="scale" id="m-Others"><i></i><b></b></div></div>
-          <div id="proc" class="hide"><span id="proc-txt">Transcribing</span><div class="prog"><i id="proc-bar"></i></div></div>
           <div id="rec-notes"></div>
         </div>
       </div>
@@ -201,7 +203,7 @@ nav button[aria-current=true]{background:var(--panel);border-color:var(--line)}
 const $ = (id) => document.getElementById(id);
 const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
 const S = { D: null, home: "", settings: { ...DEFAULT_SETTINGS }, proc: null, t0: 0, tick: 0, dir: "", stderr: "", busy: false, current: null };
-const demo = location.hash === "#demo";
+const demo = location.hash.startsWith("#demo");
 const P = (rel) => `${S.home}/MeetingTranscriber/${rel}`;
 const expand = (p) => p.replace(/^~(?=[\\/]|$)/, S.home);
 const exe = (n) => P(`bin/${n}${S.win ? ".exe" : ""}`);
@@ -279,13 +281,14 @@ async function checkSetup() {
   const ex = (p) => S.D.fs.exists(p).catch(() => false);
   const m = (f) => P(`models/${f}`);
   const has = { engine: await ex(exe("mt-spike")), worker: await ex(exe("mt-llm-worker")),
-    sttModel: await ex(m(S.settings.sttModel)), liveModel: await ex(m(S.settings.liveModel)), llmModel: await ex(m(S.settings.llmModel)) };
+    sttModel: await ex(m(S.settings.sttModel)), liveModel: await ex(m(S.settings.liveModel)),
+    baseModel: await ex(m(S.settings.baseModel)), llmModel: await ex(m(S.settings.llmModel)) };
   const st = setupStatus(has);
   S.ready = st.ready;
   $("setup").classList.toggle("hide", st.ready);
   $("rec-btn").disabled = !st.ready;
   const list = $("setup-list"); list.replaceChildren();
-  const names = { engine: "Recording engine (mt-spike)", worker: "Summary helper (mt-llm-worker)", sttModel: S.settings.sttModel, liveModel: S.settings.liveModel, llmModel: S.settings.llmModel };
+  const names = { engine: "Recording engine (mt-spike)", worker: "Summary helper (mt-llm-worker)", sttModel: S.settings.sttModel, liveModel: S.settings.liveModel, baseModel: S.settings.baseModel, llmModel: S.settings.llmModel };
   for (const k of st.missing) {
     const li = el("li"); li.append(el("span", "", names[k]));
     const model = MODELS.find((x) => x.file === names[k]);
@@ -344,15 +347,16 @@ function startRecording() {
   const title = sanitizeTitle($("title").value.trim() || "Meeting");
   const m = (f) => P(`models/${f}`);
   $("live").replaceChildren(); $("rec-notes").replaceChildren(); $("live-empty").classList.add("hide");
-  S.stderr = ""; S.dir = "";
-  const p = S.D.childProcess.spawn(exe("mt-spike"), engineArgs(["record", "--root", expand(S.settings.meetingsRoot), "--title", title,
+  S.dir = "";
+  const p = S.D.childProcess.spawn(exe("mt-spike"), engineArgs(["record", "--root", expand(S.settings.meetingsRoot), `--title=${title}`,
     "--live-model", m(S.settings.liveModel), "--base-model", m(S.settings.baseModel), "--json"]));
-  S.proc = p; S.t0 = Date.now();
+  S.proc = p; S.t0 = Date.now(); S.busyBtns?.();
+  S.saved = false;
   wire(p, onRecordEvent, (code) => {
     clearInterval(S.tick); S.proc = null; setRecUi(false);
-    if (!S.dir || !S.saved) notice("rec-notes", `Recording stopped unexpectedly (exit ${code}). ${S.stderr.trim().split("\n").pop() || ""}`, true);
-  });
-  S.saved = false;
+    if (code !== -1 && !S.saved) notice("rec-notes", `Recording stopped unexpectedly (exit ${code}). ${p.err.trim().split("\n").pop() || ""}`, true);
+    if (S.dir) loadMeetings();
+  }, "rec-notes");
   setRecUi(true);
   S.tick = setInterval(() => { $("clock").textContent = formatClock(Date.now() - S.t0); }, 250);
 }
@@ -363,14 +367,16 @@ function setRecUi(on) {
   $("rec-btn").textContent = on ? "Stop recording" : "Start recording";
   $("rec-btn").disabled = !S.ready || S.busy; $("title").disabled = on;
   if (!on) { for (const w of ["You", "Others"]) meter(w, 0); }
-  setTray();
+  refreshMeetingButtons(); setTray();
 }
-function wire(p, onEvent, onExit) {
-  const sp = new LineSplitter();
+// onEnd runs once, whether the process exits or never starts.
+function wire(p, onEvent, onEnd, box) {
+  const sp = new LineSplitter(); let ended = false; p.err = "";
+  const end = (code) => { if (!ended) { ended = true; onEnd(code); } };
   p.stdout.on("data", (d) => { for (const l of sp.push(d)) { const e = parseEvent(l); if (e) onEvent(e); } });
-  p.stderr.on("data", (d) => { S.stderr = (S.stderr + d).slice(-4000); });
-  p.on("error", (e) => notice("rec-notes", `Could not start the engine: ${e.message}`, true));
-  p.on("exit", onExit);
+  p.stderr.on("data", (d) => { p.err = (p.err + d).slice(-4000); });
+  p.on("error", (e) => { notice(box, `Could not start the engine: ${e.message}`, true); end(-1); });
+  p.on("exit", (code) => end(code));
 }
 function meter(who, rms) {
   const pct = Math.max(0, Math.min(100, (20 * Math.log10(Math.max(rms, 1e-5)) + 60) / 60 * 100));
@@ -393,8 +399,9 @@ function addLine(e) {
 
 // ---------- after Stop / re-run ----------
 function finalize(dir, then) {
+  if (S.busy) return;
   const m = (f) => P(`models/${f}`);
-  S.busy = true; $("rec-btn").disabled = true; setTray();
+  S.busy = true; refreshMeetingButtons(); $("rec-btn").disabled = true; setTray();
   $("proc").classList.remove("hide"); $("proc-txt").textContent = "Transcribing"; $("proc-bar").style.width = "0";
   const p = S.D.childProcess.spawn(exe("mt-spike"), engineArgs(["finalize", dir, "--stt-model", m(S.settings.sttModel),
     "--llm-model", m(S.settings.llmModel), "--llm-worker", exe("mt-llm-worker"), "--json"]));
@@ -402,16 +409,19 @@ function finalize(dir, then) {
   wire(p, (e) => {
     if (e.event === "progress") { $("proc-txt").textContent = { transcribing: "Transcribing", summarizing: "Summarizing", writing: "Saving" }[e.phase] || e.phase; $("proc-bar").style.width = e.pct + "%"; }
     else if (e.event === "finished") done = e;
-    else if (e.event === "error") notice("rec-notes", e.message, true);
+    else if (e.event === "error") notice("status", e.message, true);
   }, async () => {
-    S.busy = false; $("proc").classList.add("hide"); setRecUi(!!S.proc);
-    if (!done) { notice("rec-notes", "Processing did not finish. The audio is kept; use Finish in Meetings to try again.", true); await loadMeetings(); return; }
+    S.busy = false; refreshMeetingButtons(); $("proc").classList.add("hide"); setRecUi(!!S.proc);
+    if (!done) { notice("status", "Processing did not finish. The audio is kept; use Finish in Meetings to try again.", true); await loadMeetings(); return; }
     if (S.settings.deleteAudio && done.outcome === "Complete") for (const f of ["mic.wav", "system.wav"]) await S.D.shell.trashItem(`${dir}/${f}`).catch(() => {});
     if (S.notify) S.D.notification.show({ body: done.outcome === "Complete" ? "Your meeting summary is ready." : "Your meeting is saved. The summary needs another try." }).catch(() => {});
     await loadMeetings(dir.split(/[\\/]/).pop());
     if (!then) tab("meetings");
-  });
+  }, "status");
 }
+// Finish / redo / rename are off while anything runs (one engine at a time).
+function refreshMeetingButtons() { for (const b of document.querySelectorAll("#meeting [data-run]")) b.disabled = S.busy || !!S.proc; }
+S.busyBtns = refreshMeetingButtons;
 
 // ---------- meetings ----------
 async function loadMeetings(select) {
@@ -419,7 +429,7 @@ async function loadMeetings(select) {
   const dirs = await S.D.fs.readdir(root).catch(() => []);
   const entries = [];
   for (const d of dirs) entries.push({ name: d.name, isDirectory: d.isDirectory, files: d.isDirectory ? (await S.D.fs.readdir(`${root}/${d.name}`).catch(() => [])).map((f) => f.name) : [] });
-  const list = listMeetings(entries);
+  const list = listMeetings(entries, S.proc && S.dir ? S.dir.split(/[\\/]/).pop() : "");
   $("mlist-empty").classList.toggle("hide", list.length > 0);
   $("mlist").replaceChildren(...list.map((mt) => {
     const li = el("li"), b = el("button"); b.dataset.name = mt.name;
@@ -437,10 +447,11 @@ async function openMeeting(mt) {
   const box = $("meeting"); box.replaceChildren();
   box.append(el("h2", "", mt.title), el("p", "mute small", mt.started.toLocaleString([], { dateStyle: "full", timeStyle: "short" })));
   const tools = el("div", "tools"); box.append(tools);
-  const btn = (label, fn, primary) => { const b = el("button", primary ? "primary" : "", label); b.onclick = fn; tools.append(b); return b; };
+  const btn = (label, fn, primary, run) => { const b = el("button", primary ? "primary" : "", label); b.onclick = fn; if (run) b.dataset.run = ""; tools.append(b); return b; };
   if (mt.unfinished) {
     box.append(el("p", "", "This meeting was recorded but not processed (the app was closed or something failed)."));
-    btn("Finish", () => finalize(dir, true), true).disabled = S.busy;
+    btn("Finish", () => finalize(dir, true), true, true);
+    refreshMeetingButtons();
     btn("Open folder", () => S.D.shell.openPath(dir).catch(() => {}));
     return;
   }
@@ -452,9 +463,9 @@ async function openMeeting(mt) {
   const copyText = () => [mt.title, "", md.summaryMd.replace(/^_.*_$/m, "").trim(), "", "Action items:", ...md.actionItems.map((a) => `- ${a.owner || "(no owner)"}: ${a.task}${a.due ? ` (${a.due})` : ""}`)].join("\n");
   const cp = btn("Copy summary", () => navigator.clipboard.writeText(copyText()).then(() => { cp.textContent = "Copied"; setTimeout(() => (cp.textContent = "Copy summary"), 1500); }).catch(() => {}), true);
   btn("Open folder", () => S.D.shell.openPath(dir).catch(() => {}));
-  btn("Transcribe and summarize again", () => finalize(dir, true)).disabled = S.busy;
+  if (mt.hasAudio) btn("Transcribe and summarize again", () => finalize(dir, true), false, true);
   const rn = el("div", "row"); const ri = el("input"); ri.value = mt.title; ri.setAttribute("aria-label", "New title");
-  const rb = el("button", "", "Rename"); rn.append(ri, rb); rb.onclick = async () => {
+  const rb = el("button", "", "Rename"); rb.dataset.run = ""; rn.append(ri, rb); rb.onclick = async () => {
     const name = `${mt.name.slice(0, 15)} ${sanitizeTitle(ri.value.trim())}`;
     if (name === mt.name) return;
     const root = expand(S.settings.meetingsRoot);
@@ -477,6 +488,7 @@ async function openMeeting(mt) {
     det.append(ol); box.append(det);
   }
   box.append(el("h3", "", "Rename"), rn);
+  refreshMeetingButtons();
 }
 
 // ---------- settings and tabs ----------
@@ -500,9 +512,11 @@ for (const b of document.querySelectorAll("nav button")) b.onclick = () => tab(b
 // ---------- demo: a fake desktop with sample data, for checking the screens in a browser ----------
 function fakeDesktop() {
   const files = new Map();
-  const H = "C:/Users/hugo", R = `${H}/Documents/Meetings`;
+  const H = "C:/Users/hugo", R = `${H}/Documents/Meetings`, fresh = location.hash === "#demo-fresh";
+  window.__demo = { spawns: [] };
   const put = (p, c) => files.set(p, c);
-  for (const f of ["bin/mt-spike.exe", "bin/mt-llm-worker.exe", "models/ggml-small-q5_1.bin", "models/ggml-base-q5_1.bin", "models/ggml-large-v3-turbo-q5_0.bin", "models/Qwen3-4B-Q4_K_M.gguf"]) put(`${H}/MeetingTranscriber/${f}`, "x");
+  for (const f of ["bin/mt-spike.exe", "bin/mt-llm-worker.exe", ...(fresh ? [] : ["models/ggml-small-q5_1.bin", "models/ggml-base-q5_1.bin", "models/ggml-large-v3-turbo-q5_0.bin", "models/Qwen3-4B-Q4_K_M.gguf"])]) put(`${H}/MeetingTranscriber/${f}`, "x");
+  put(`${R}/2026-11-28 1100 Old notes/meeting.md`, "# Old notes — 2026-11-28 11:00\nDuration: 00:20 · Language: en\n\n## Summary\n\n### Budget\n- Approved\n");
   put(`${H}/MeetingTranscriber/settings.json`, JSON.stringify({ consented: true }));
   put(`${R}/2026-12-04 1400 Planning New Era 5/meeting.md`, "# Planning New Era 5 — 2026-12-04 14:00\nDuration: 00:48 · Language: nl\n\n## Summary\n\n### Venue and date\n- Two venues still open; the hall in Tilburg Noord is cheaper but smaller\n- Saturday 14 March is the preferred date\n- Decision: book the Noord hall if it holds 250 people\n\n### Judges\n- Three judges wanted, one from outside the Netherlands\n- Travel budget is tight\n\n## Action items\n\n- [ ] Petra: Call the venue about capacity (Friday)\n- [ ] Hugo: Shortlist five judges\n- [ ] (no owner): Update the sponsor deck\n\n## Transcript\n\n[00:00:04] You: Goedemiddag allemaal, zullen we beginnen?\n[00:00:09] Others: Ja, eerst de locatie.\n[00:01:12] Others: De zaal in Noord is goedkoper maar kleiner.\n");
   put(`${R}/2026-12-04 1400 Planning New Era 5/mic.wav`, "x");
@@ -510,10 +524,10 @@ function fakeDesktop() {
   const ls = (dir) => { const out = new Map(); for (const k of files.keys()) if (k.startsWith(dir + "/")) { const [n, ...rest] = k.slice(dir.length + 1).split("/"); out.set(n, rest.length > 0); } return [...out].map(([name, isDir]) => ({ name, isDirectory: isDir, isFile: !isDir, isSymbolicLink: false })); };
   const ok = (v) => Promise.resolve(v);
   const proc = (script) => {
-    const h = { out: [], err: [], exit: [] }; let stopped = false;
-    const p = { stdout: { on: (_, f) => h.out.push(f) }, stderr: { on: (_, f) => h.err.push(f) }, on: (ev, f) => { if (ev === "exit") h.exit.push(f); }, pid: ok(1),
+    const h = { out: [], err: [], exit: [], fail: [] }; let stopped = false;
+    const p = { stdout: { on: (_, f) => h.out.push(f) }, stderr: { on: (_, f) => h.err.push(f) }, on: (ev, f) => { if (ev === "exit") h.exit.push(f); if (ev === "error") h.fail.push(f); }, pid: ok(1),
       stdin: { write: (d) => { if (d.startsWith("stop")) stopped = true; return ok(); }, end: () => ok() }, kill: () => { stopped = true; return ok(); } };
-    script((o) => h.out.forEach((f) => f(JSON.stringify(o) + "\n")), () => stopped, (c) => h.exit.forEach((f) => f(c, null)));
+    setTimeout(() => script((o) => h.out.forEach((f) => f(JSON.stringify(o) + "\n")), () => stopped, (c) => h.exit.forEach((f) => f(c, null)), (m) => h.fail.forEach((f) => f(new Error(m)))));
     return p;
   };
   const say = [["You", "Goedemorgen, zullen we beginnen met de planning?"], ["Others", "Ja. Eerst de deadline voor de subsidieaanvraag."], ["Others", "Die is vrijdag, dus we moeten donderdag de begroting hebben."], ["You", "Oké, ik stuur de begroting woensdag rond."]];
@@ -523,9 +537,11 @@ function fakeDesktop() {
     permissions: { state: () => ok({ "full-access": "granted", "menu-bar": "granted", notifications: "granted", shortcuts: "granted" }), request: () => ok({ "full-access": "granted" }), manage: () => ok() },
     window: { show: () => ok() }, tray: { set: () => ok(true) }, globalShortcut: { register: () => ok(true) }, notification: { show: () => ok() },
     shell: { openPath: () => ok(), trashItem: () => ok() }, app: { dock: { setIcon: () => ok({ written: false }) } },
-    childProcess: { spawn: (cmd, args) => proc((emit, stopped, exit) => {
+    childProcess: { spawn: (cmd, args) => (window.__demo.spawns.push({ cmd, args }), proc((emit, stopped, exit, fail) => {
+      const title = (args.find((a) => a.startsWith("--title=")) || "").slice(8);
+      if (title === "fail-start") return fail("ENOENT: mt-spike.exe not found");
       if (args[0] === "record") {
-        const dir = `${R}/2026-12-05 1030 ${args[args.indexOf("--title") + 1]}`; emit({ event: "recording", dir }); let i = 0;
+        const dir = `${R}/2026-12-05 1030 ${title}`; emit({ event: "recording", dir }); let i = 0;
         const t = setInterval(() => {
           emit({ event: "level", track: "You", rms: Math.random() * 0.2 }); emit({ event: "level", track: "Others", rms: Math.random() * 0.15 });
           if (i % 6 === 5 && say[(i / 6) | 0]) { const [track, text] = say[(i / 6) | 0]; emit({ event: "live", track, start_ms: i * 500, text }); }
@@ -536,7 +552,7 @@ function fakeDesktop() {
         const t = setInterval(() => { pct += 20; emit({ event: "progress", phase: pct <= 60 ? "transcribing" : "summarizing", pct: Math.min(pct, 100) });
           if (pct >= 120) { clearInterval(t); const name = dir.split("/").pop(); put(`${dir}/meeting.md`, `# ${name.slice(16)} — ${name.slice(0, 10)} ${name.slice(11, 13)}:${name.slice(13, 15)}\nDuration: 00:02 · Language: nl\n\n## Summary\n\n### Grant application\n- Deadline is Friday\n- Budget must be ready Thursday\n\n## Action items\n\n- [ ] Hugo: Send the budget round (Wednesday)\n\n## Transcript\n\n` + say.map(([w, s], i) => `[00:00:0${i * 2}] ${w}: ${s}`).join("\n") + "\n"); emit({ event: "finished", dir, outcome: "Complete", seconds: 3 }); exit(0); } }, 400);
       }
-    }) },
+    })) },
   };
 }
 

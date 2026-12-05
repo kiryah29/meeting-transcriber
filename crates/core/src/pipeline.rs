@@ -113,6 +113,10 @@ fn write_atomic(dir: &MeetingDir, content: &str) -> Result<()> {
 
 pub fn finalize_meeting(dir: &MeetingDir, cfg: &FinalizeConfig, stt: &dyn Transcriber,
                         llm: &dyn Llm, progress: &dyn Fn(Progress)) -> Result<FinalizeOutcome> {
+    if !dir.mic_wav().exists() && !dir.system_wav().exists() {
+        // Audio was deleted after an earlier summary: never overwrite that summary.
+        anyhow::bail!("no audio in {} (mic.wav and system.wav are missing)", dir.path().display());
+    }
     let mic = load_track(&dir.mic_wav())?;
     let sys = load_track(&dir.system_wav())?;
     let duration_s = (mic.len().max(sys.len()) / 16_000) as u64;
@@ -356,6 +360,14 @@ mod tests {
         let (_r, d, cfg) = setup(Some(audio(&[1.0, 5.0], 12.0)), None);
         std::fs::write(d.system_wav(), b"RIFF").unwrap();
         assert_eq!(finalize_meeting(&d, &cfg, &FakeStt::ok(), &llm(OK), &|_| {}).unwrap(), FinalizeOutcome::Complete);
+    }
+
+    #[test]
+    fn no_audio_files_is_error_and_keeps_md() {
+        let (_r, d, cfg) = setup(None, None);
+        std::fs::write(d.md(), "# Old summary").unwrap();
+        assert!(finalize_meeting(&d, &cfg, &FakeStt::ok(), &llm(OK), &|_| {}).is_err());
+        assert_eq!(std::fs::read_to_string(d.md()).unwrap(), "# Old summary");
     }
 
     #[test]

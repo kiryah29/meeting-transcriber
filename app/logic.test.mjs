@@ -24,6 +24,7 @@ test("sanitizeTitle matches the engine", () => {
   assert.equal(sanitizeTitle("notes. "), "notes");
   assert.equal(sanitizeTitle(""), "Meeting");
   assert.equal(sanitizeTitle("a\u0007b"), "a-b");
+  assert.equal(sanitizeTitle("a\u0085b"), "a-b");
   assert.equal(sanitizeTitle("x".repeat(200)).length, 80);
 });
 
@@ -45,7 +46,11 @@ test("listMeetings: meetings only, newest first, unfinished flagged", () => {
     { name: "2026-12-04 0800 Empty", isDirectory: true, files: [] },
     { name: "2026-12-03 0800 notes.txt", isDirectory: false, files: [] },
   ]);
-  assert.deepEqual(list.map((m) => [m.title, m.unfinished]), [["Cut off", true], ["Old", false]]);
+  assert.deepEqual(list.map((m) => [m.title, m.unfinished, m.hasAudio]), [["Cut off", true, true], ["Old", false, true]]);
+  const noAudio = listMeetings([{ name: "2026-12-01 1000 Trashed", isDirectory: true, files: ["meeting.md"] }]);
+  assert.equal(noAudio[0].hasAudio, false);
+  const skip = listMeetings([{ name: "2026-12-05 1030 Live", isDirectory: true, files: ["mic.wav"] }], "2026-12-05 1030 Live");
+  assert.deepEqual(skip, []);
 });
 
 const GOLDEN = "# Weekoverleg — 2026-12-05 09:30\n" +
@@ -88,7 +93,8 @@ test("parseMeetingMd variants", () => {
 });
 
 test("setupStatus", () => {
-  const all = { engine: true, worker: true, sttModel: true, liveModel: true, llmModel: true };
+  const all = { engine: true, worker: true, sttModel: true, liveModel: true, baseModel: true, llmModel: true };
+  assert.deepEqual(setupStatus({ ...all, baseModel: false }), { ready: false, missing: ["baseModel"] });
   assert.deepEqual(setupStatus(all), { ready: true, missing: [] });
   assert.deepEqual(setupStatus({ ...all, sttModel: false, llmModel: false }),
     { ready: false, missing: ["sttModel", "llmModel"] });
