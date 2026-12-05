@@ -8,3 +8,4 @@ pub mod markdown;
 pub mod meeting;
 pub mod pipeline;
 pub mod live;
+pub mod worker_llm;
