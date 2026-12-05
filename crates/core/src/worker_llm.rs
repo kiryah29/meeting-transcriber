@@ -1,7 +1,8 @@
 //! `Llm` implemented by a child process (mt-llm-worker) speaking JSON lines.
 //! Protocol: worker prints `{"ready":true,"ctx":N}` (or `{"err":…}`) once the model
 //! is loaded; then for each request line `{"prompt":…,"max_tokens":…}` it answers
-//! one line `{"ok":"text"}` or `{"err":"message"}`.
+//! one line `{"ok":"text"}` or `{"err":"message"}`. A count request
+//! `{"count":"text"}` is answered with `{"tokens":N}`.
 use crate::engine::Llm;
 use anyhow::{anyhow, bail, Context, Result};
 use serde_json::{json, Value};
@@ -24,6 +25,19 @@ pub fn decode_response(line: &str) -> Result<String> {
         bail!("LLM worker: {e}");
     }
     v.get("ok").and_then(Value::as_str).map(str::to_string)
+        .ok_or_else(|| anyhow!("bad worker output: {}", line.trim()))
+}
+
+pub fn encode_count(text: &str) -> String {
+    format!("{}\n", json!({ "count": text }))
+}
+
+pub fn decode_count(line: &str) -> Result<u32> {
+    let v = parse(line)?;
+    if let Some(e) = v.get("err").and_then(Value::as_str) {
+        bail!("LLM worker: {e}");
+    }
+    v.get("tokens").and_then(Value::as_u64).map(|n| n as u32)
         .ok_or_else(|| anyhow!("bad worker output: {}", line.trim()))
 }
 
@@ -86,6 +100,13 @@ impl Llm for WorkerLlm {
     fn context_tokens(&self) -> u32 {
         self.ctx
     }
+
+    fn count_tokens(&self, text: &str) -> Result<u32> {
+        let mut io = self.io.lock().map_err(|_| anyhow!("LLM worker lock poisoned"))?;
+        io.stdin.write_all(encode_count(text).as_bytes())?;
+        io.stdin.flush()?;
+        decode_count(&io.read_line()?)
+    }
 }
 
 impl Drop for WorkerLlm {
@@ -117,6 +138,14 @@ mod tests {
         assert!(decode_response("garbage").is_err());
         assert_eq!(decode_ready(r#"{"ready":true,"ctx":8192}"#).unwrap(), 8192);
         assert!(decode_ready(r#"{"err":"no model"}"#).unwrap_err().to_string().contains("no model"));
+    }
+
+    #[test]
+    fn count_request_and_reply() {
+        let v: serde_json::Value = serde_json::from_str(&encode_count("a\nb")).unwrap();
+        assert_eq!(v["count"], "a\nb");
+        assert_eq!(decode_count(r#"{"tokens":42}"#).unwrap(), 42);
+        assert!(decode_count(r#"{"err":"x"}"#).is_err());
     }
 
     #[test]

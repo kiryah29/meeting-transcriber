@@ -8,15 +8,20 @@ use llama_cpp_2::sampling::LlamaSampler;
 use mt_core::engine::Llm;
 use std::num::NonZeroU32;
 use std::path::Path;
+use std::sync::atomic::{AtomicU32, Ordering};
 
 const BATCH: usize = 512;
 const TEMPERATURE: f32 = 0.2;
+/// Chat-template tokens around the user message (role markers etc.).
+const TEMPLATE_TOKENS: u32 = 32;
 
 pub struct LlamaLlm {
     backend: LlamaBackend,
     model: LlamaModel,
     ctx_tokens: u32,
     threads: u32,
+    /// New sampling seed per call, so a retry doesn't repeat the same answer.
+    calls: AtomicU32,
 }
 
 /// Drop a `<think>…</think>` block if the model emits one despite `/no_think`.
@@ -36,13 +41,17 @@ impl LlamaLlm {
         backend.void_logs();
         let model = LlamaModel::load_from_file(&backend, model_path, &LlamaModelParams::default())
             .with_context(|| format!("load LLM {}", model_path.display()))?;
-        Ok(Self { backend, model, ctx_tokens, threads })
+        Ok(Self { backend, model, ctx_tokens, threads, calls: AtomicU32::new(0) })
     }
 }
 
 impl Llm for LlamaLlm {
     fn context_tokens(&self) -> u32 {
         self.ctx_tokens
+    }
+
+    fn count_tokens(&self, text: &str) -> Result<u32> {
+        Ok(self.model.vocab().tokenize(text.as_bytes(), false, true).len() as u32 + TEMPLATE_TOKENS)
     }
 
     fn complete(&self, prompt: &str, max_tokens: u32) -> Result<String> {
@@ -72,7 +81,7 @@ impl Llm for LlamaLlm {
             ctx.decode(&mut batch)?;
         }
 
-        let mut sampler = LlamaSampler::chain_simple([LlamaSampler::temp(TEMPERATURE), LlamaSampler::dist(1234)]);
+        let mut sampler = LlamaSampler::chain_simple([LlamaSampler::temp(TEMPERATURE), LlamaSampler::dist(1234 + self.calls.fetch_add(1, Ordering::Relaxed))]);
         let mut out: Vec<u8> = Vec::new();
         let mut pos = tokens.len() as i32;
         for _ in 0..max_tokens {

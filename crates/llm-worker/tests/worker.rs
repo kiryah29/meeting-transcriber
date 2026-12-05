@@ -39,3 +39,10 @@ fn llama_returns_json() {
     let s: mt_core::summary::Summary = serde_json::from_str(json).unwrap();
     assert!(!s.topics.is_empty());
 }
+
+#[test]
+fn counts_tokens() {
+    let llm = WorkerLlm::spawn(exe(), &["--fake-reply".into(), "x".into()]).unwrap();
+    assert_eq!(llm.count_tokens(&"a".repeat(400)).unwrap(), 100);
+    assert_eq!(llm.complete("p", 10).unwrap(), "x");
+}

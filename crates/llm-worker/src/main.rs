@@ -63,6 +63,17 @@ fn main() {
             send(&mut out, json!({ "err": "bad request" }));
             continue;
         };
+        if let Some(text) = req["count"].as_str() {
+            let n = match &model {
+                Some(m) => m.count_tokens(text),
+                None => Ok((text.chars().count() / 4) as u32),
+            };
+            match n {
+                Ok(n) => send(&mut out, json!({ "tokens": n })),
+                Err(e) => send(&mut out, json!({ "err": format!("{e:#}") })),
+            }
+            continue;
+        }
         let prompt = req["prompt"].as_str().unwrap_or_default();
         let max = req["max_tokens"].as_u64().unwrap_or(1500) as u32;
         let reply = if let Some(r) = &fake_reply {

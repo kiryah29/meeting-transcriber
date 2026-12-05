@@ -1,7 +1,9 @@
-//! Split a transcript into chunks that fit the LLM context. Token estimate = chars / 4.
+//! Split a transcript into chunks that should fit the LLM context, using the
+//! conservative 2.5 characters per token estimate. `summarize` checks each prompt
+//! with the real tokenizer and splits further if needed.
 
 pub fn chunk_transcript(lines: &str, max_tokens: u32) -> Vec<String> {
-    let max_chars = max_tokens as usize * 4;
+    let max_chars = max_tokens as usize * 5 / 2;
     let mut chunks = Vec::new();
     let mut cur = String::new();
     for line in lines.lines() {
@@ -29,7 +31,7 @@ mod tests {
         let input = vec![line; 1000].join("\n");
         let chunks = chunk_transcript(&input, 5_000);
         assert!(chunks.len() > 1);
-        assert!(chunks.iter().all(|c| c.len() <= 20_000));
+        assert!(chunks.iter().all(|c| c.len() <= 12_500));
         assert!(chunks.iter().all(|c| c.lines().all(|l| l.len() == 80)));
         assert_eq!(chunks.join("\n"), input);
     }

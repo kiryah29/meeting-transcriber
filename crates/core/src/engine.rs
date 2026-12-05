@@ -28,7 +28,17 @@ pub trait Transcriber: Send + Sync {
     fn transcribe(&self, samples: &[f32], lang: Language) -> anyhow::Result<Transcription>;
 }
 
+/// Conservative token estimate (2.5 characters per token): digits and Dutch text
+/// tokenize densely. Used when the model can't count for us.
+pub fn estimate_tokens(text: &str) -> u32 {
+    (text.chars().count() * 2 / 5) as u32 + 1
+}
+
 pub trait Llm: Send + Sync {
     fn complete(&self, prompt: &str, max_tokens: u32) -> anyhow::Result<String>;
     fn context_tokens(&self) -> u32;
+    /// Tokens `text` takes with this model's tokenizer.
+    fn count_tokens(&self, text: &str) -> anyhow::Result<u32> {
+        Ok(estimate_tokens(text))
+    }
 }
