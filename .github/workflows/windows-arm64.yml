@@ -16,6 +16,9 @@ jobs:
     env:
       CMAKE_GENERATOR: Ninja
       CC_PREFER_CLANG_CL_OVER_MSVC: "1"
+      # cmake-rs replaces CMAKE_CXX_FLAGS with cc's flags, which drops CMake's
+      # default /EHsc; ggml's gguf.cpp needs C++ exceptions.
+      CXXFLAGS_aarch64_pc_windows_msvc: /EHsc
       CARGO_TERM_COLOR: never
     steps:
       - uses: actions/checkout@v4
