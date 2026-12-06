@@ -90,11 +90,18 @@ jobs:
             target/release/mt-spike.exe
             target/release/mt-llm-worker.exe
 
+      # Every green build of main becomes the latest release, so the app can
+      # download .../releases/latest/download/mt-spike.exe and mt-llm-worker.exe.
       - name: Release
-        if: startsWith(github.ref, 'refs/tags/v')
+        if: github.ref == 'refs/heads/main'
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create $env:GITHUB_REF_NAME target/release/mt-spike.exe target/release/mt-llm-worker.exe --title $env:GITHUB_REF_NAME --notes "Engine for Windows ARM64"
+        run: |
+          $tag = "engine-$($env:GITHUB_RUN_NUMBER)"
+          $sha = $env:GITHUB_SHA.Substring(0, 7)
+          gh release create $tag target/release/mt-spike.exe target/release/mt-llm-worker.exe `
+            --target $env:GITHUB_SHA --latest --title "Engine $tag ($sha)" `
+            --notes "Windows ARM64 engine built from $sha. The Meeting Notes app installs these two files."
     permissions:
       contents: write
