@@ -151,7 +151,9 @@ export function buildHint(log) {
     return "An earlier, interrupted build left a half-finished CMake folder behind. Press \"Clean and build again\" (or run cargo clean in the source folder) and build again.";
   if (/link\.exe` not found|link\.exe.*not found/i.test(log))
     return "The Microsoft C++ linker is missing. Install Visual Studio Build Tools with \"Desktop development with C++\" (on an ARM laptop also the ARM64 build tools), then quit and reopen the Claude desktop app and build again.";
-  if (/is `cmake` not installed|cmake.*not found|program not found.*cmake/is.test(log))
+  if (/VCTargetsPath/.test(log) && /Platform='ARM64'/.test(log))
+    return "CMake picked a Visual Studio version without ARM64 C++ tools. Run: setx CMAKE_GENERATOR \"Visual Studio 17 2022\" — then quit and reopen the Claude desktop app, press \"Clean and build again\".";
+  if (/is `cmake` not installed|failed to execute command: program not found\s*\n\s*is `cmake`/i.test(log))
     return "CMake is missing. Run: winget install Kitware.CMake — then quit and reopen the Claude desktop app and build again.";
   if (/libclang/i.test(log))
     return "LLVM (libclang) is missing. Run: winget install LLVM.LLVM and setx LIBCLANG_PATH \"C:\\Program Files\\LLVM\\bin\" — then quit and reopen the Claude desktop app and build again.";

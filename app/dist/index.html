@@ -351,7 +351,9 @@ function buildHint(log) {
     return "An earlier, interrupted build left a half-finished CMake folder behind. Press \"Clean and build again\" (or run cargo clean in the source folder) and build again.";
   if (/link\.exe` not found|link\.exe.*not found/i.test(log))
     return "The Microsoft C++ linker is missing. Install Visual Studio Build Tools with \"Desktop development with C++\" (on an ARM laptop also the ARM64 build tools), then quit and reopen the Claude desktop app and build again.";
-  if (/is `cmake` not installed|cmake.*not found|program not found.*cmake/is.test(log))
+  if (/VCTargetsPath/.test(log) && /Platform='ARM64'/.test(log))
+    return "CMake picked a Visual Studio version without ARM64 C++ tools. Run: setx CMAKE_GENERATOR \"Visual Studio 17 2022\" — then quit and reopen the Claude desktop app, press \"Clean and build again\".";
+  if (/is `cmake` not installed|failed to execute command: program not found\s*\n\s*is `cmake`/i.test(log))
     return "CMake is missing. Run: winget install Kitware.CMake — then quit and reopen the Claude desktop app and build again.";
   if (/libclang/i.test(log))
     return "LLVM (libclang) is missing. Run: winget install LLVM.LLVM and setx LIBCLANG_PATH \"C:\\Program Files\\LLVM\\bin\" — then quit and reopen the Claude desktop app and build again.";
@@ -480,6 +482,7 @@ $("build-btn").onclick = () => {
   const src = $("src").value.trim().replace(/\\/g, "/").replace(/\/$/, "");
   if (!src) return $("src").focus();
   S.settings.sourceDir = src; saveSettings();
+  for (const n of $("setup").querySelectorAll(".notice")) n.remove(); // old hints belong to old builds
   const log = $("build-log"); log.classList.remove("hide"); log.textContent = "";
   $("build-btn").disabled = true;
   const add = (d) => { log.textContent = (log.textContent + d).slice(-20000); log.scrollTop = log.scrollHeight; };
@@ -496,7 +499,8 @@ $("build-btn").onclick = () => {
         again.onclick = () => { again.remove(); add("\nRunning cargo clean…\n");
           const c = S.D.childProcess.spawn("cargo", ["clean"], { cwd: src, shell: true });
           c.stderr.on("data", add); c.on("error", (e) => add(`\n${e.message}\n`));
-          c.on("exit", () => $("build-btn").click()); };
+          c.on("exit", (cc) => { if (cc === 0) { add("Clean done.\n"); $("build-btn").click(); }
+            else add(`\ncargo clean failed (exit ${cc}). Close anything using the folder (Explorer, VS Code, antivirus scan) and try again.\n`); }); };
       }
       return;
     }

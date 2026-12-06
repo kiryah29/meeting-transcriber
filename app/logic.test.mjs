@@ -121,4 +121,8 @@ test("buildHint names the missing tool", async () => {
   assert.match(buildHint("'cargo' is not recognized as an internal or external command"), /restart/i);
   assert.match(buildHint("CMake project was already configured. Skipping configuration step.\nMSBUILD : error MSB1009: Project file does not exist.\nSwitch: install.vcxproj"), /cargo clean/);
   assert.equal(buildHint("error[E0308]: mismatched types"), "");
+  // A log that mentions cmake and, much later, "not found" for something else is not "CMake missing".
+  assert.doesNotMatch(buildHint('running: "cmake" "--build" x\nerror: file not found: foo.h'), /CMake is missing/);
+  // Generator without ARM64 tools (Build Tools 2026 picked over 2022).
+  assert.match(buildHint("Failed to run MSBuild command:\n to get the value of VCTargetsPath:\n Configuration='Debug'  Platform='ARM64'"), /CMAKE_GENERATOR/);
 });

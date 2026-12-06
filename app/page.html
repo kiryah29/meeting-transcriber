@@ -319,6 +319,7 @@ $("build-btn").onclick = () => {
   const src = $("src").value.trim().replace(/\\/g, "/").replace(/\/$/, "");
   if (!src) return $("src").focus();
   S.settings.sourceDir = src; saveSettings();
+  for (const n of $("setup").querySelectorAll(".notice")) n.remove(); // old hints belong to old builds
   const log = $("build-log"); log.classList.remove("hide"); log.textContent = "";
   $("build-btn").disabled = true;
   const add = (d) => { log.textContent = (log.textContent + d).slice(-20000); log.scrollTop = log.scrollHeight; };
@@ -335,7 +336,8 @@ $("build-btn").onclick = () => {
         again.onclick = () => { again.remove(); add("\nRunning cargo clean…\n");
           const c = S.D.childProcess.spawn("cargo", ["clean"], { cwd: src, shell: true });
           c.stderr.on("data", add); c.on("error", (e) => add(`\n${e.message}\n`));
-          c.on("exit", () => $("build-btn").click()); };
+          c.on("exit", (cc) => { if (cc === 0) { add("Clean done.\n"); $("build-btn").click(); }
+            else add(`\ncargo clean failed (exit ${cc}). Close anything using the folder (Explorer, VS Code, antivirus scan) and try again.\n`); }); };
       }
       return;
     }
