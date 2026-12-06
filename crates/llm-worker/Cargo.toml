@@ -7,7 +7,7 @@ edition.workspace = true
 mt-core = { path = "../core" }
 anyhow = "1"
 serde_json = "1"
-llama-cpp-2 = "0.1"
+llama-cpp-2 = { version = "0.1", default-features = false, features = ["common"] }  # no OpenMP: ggml uses its own threads, nothing extra to link on Windows
 
 [dev-dependencies]
 mt-core = { path = "../core" }
