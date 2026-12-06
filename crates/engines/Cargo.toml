@@ -6,7 +6,7 @@ edition.workspace = true
 [dependencies]
 mt-core = { path = "../core" }
 anyhow = "1"
-whisper-rs = "0.15"
+whisper-rs = "0.16"
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.59", features = ["Win32_System_Threading"] }
