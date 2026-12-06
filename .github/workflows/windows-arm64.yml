@@ -73,6 +73,18 @@ jobs:
         shell: pwsh
         run: cargo build --release -p mt-spike -p mt-llm-worker
 
+      - name: Diagnose whisper bindings
+        if: failure()
+        shell: pwsh
+        run: |
+          $b = Get-ChildItem target/release/build -Recurse -Filter bindings.rs | Where-Object FullName -like "*whisper-rs-sys*" | Select-Object -First 1
+          if ($b) { Select-String -Path $b.FullName -Pattern "pub struct whisper_full_params" -Context 0,12 }
+          $src = Get-ChildItem "$env:USERPROFILE\.cargo\registry\src" -Directory | ForEach-Object { Get-ChildItem $_.FullName -Directory -Filter "whisper-rs-sys-*" } | Select-Object -First 1
+          "--- clang parse of whisper.h"
+          clang --target=aarch64-pc-windows-msvc -fms-compatibility -fms-extensions -fsyntax-only -x c `
+            -I "$($src.FullName)\whisper.cpp\include" -I "$($src.FullName)\whisper.cpp\ggml\include" "$($src.FullName)\wrapper.h" 2>&1 | Select-Object -First 40
+          "--- wrapper.h"; Get-Content "$($src.FullName)\wrapper.h"
+
       - name: Tests (also compiles the Windows-only capture code)
         shell: pwsh
         run: cargo test --workspace --release
