@@ -161,3 +161,8 @@ export function buildHint(log) {
     return "Rust isn't visible to the app yet. Quit and restart the Claude desktop app (it reads your PATH when it starts), then build again.";
   return "";
 }
+
+const RELEASE = "https://github.com/kiryah29/meeting-transcriber/releases/latest/download/";
+
+/** The two engine programs, built for Windows ARM64 by GitHub Actions. */
+export const ENGINE_DOWNLOADS = ["mt-spike.exe", "mt-llm-worker.exe"].map((file) => ({ file, url: RELEASE + file }));

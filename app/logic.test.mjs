@@ -126,3 +126,9 @@ test("buildHint names the missing tool", async () => {
   // Generator without ARM64 tools (Build Tools 2026 picked over 2022).
   assert.match(buildHint("Failed to run MSBuild command:\n to get the value of VCTargetsPath:\n Configuration='Debug'  Platform='ARM64'"), /CMAKE_GENERATOR/);
 });
+
+test("engine downloads come from the repo's latest release", async () => {
+  const { ENGINE_DOWNLOADS } = await import("./logic.js");
+  assert.deepEqual(ENGINE_DOWNLOADS.map((e) => e.file), ["mt-spike.exe", "mt-llm-worker.exe"]);
+  for (const e of ENGINE_DOWNLOADS) assert.equal(e.url, `https://github.com/kiryah29/meeting-transcriber/releases/latest/download/${e.file}`);
+});

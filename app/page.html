@@ -93,8 +93,11 @@ nav button[aria-current=true]{background:var(--panel);border-color:var(--line)}
       <p class="mute" style="margin:0">The app needs its engine and three model files on this PC. Nothing is downloaded until you press a button.</p>
       <ul id="setup-list"></ul>
       <div id="build" class="hide">
-        <p style="margin:8px 0">Build the engine from the source folder you unzipped (needs Rust and the Visual Studio C++ build tools, installed once).</p>
-        <div class="row"><input id="src" placeholder="C:\Users\you\Downloads\meeting-transcriber" aria-label="Source folder"><button id="build-btn">Build engine</button></div>
+        <div class="row" style="margin:8px 0"><button id="install-btn" class="primary">Install engine</button><span class="small mute">Downloads the two engine programs (Windows ARM64) from GitHub.</span></div>
+        <details><summary class="small">Build from source instead</summary>
+          <p style="margin:8px 0">Needs Rust and the Visual Studio C++ build tools.</p>
+          <div class="row"><input id="src" placeholder="C:\Users\you\Downloads\meeting-transcriber" aria-label="Source folder"><button id="build-btn">Build engine</button></div>
+        </details>
         <pre id="build-log" class="hide"></pre>
       </div>
     </section>
@@ -315,6 +318,32 @@ function download(model, btn, bar) {
     });
   });
 }
+$("install-btn").onclick = async () => {
+  const btn = $("install-btn"); btn.disabled = true; btn.textContent = "Installing…";
+  for (const n of $("setup").querySelectorAll(".notice")) n.remove();
+  const log = $("build-log"); log.classList.remove("hide"); log.textContent = "";
+  const add = (d) => { log.textContent = (log.textContent + d).slice(-20000); log.scrollTop = log.scrollHeight; };
+  const fetchOne = (e) => new Promise((resolve) => {
+    const dest = P(`bin/${e.file}`), part = dest + ".part";
+    add(`Downloading ${e.file}…\n`);
+    const p = S.D.childProcess.spawn(S.win ? "curl.exe" : "curl", ["-L", "--fail", "-sS", "-o", part, e.url]);
+    p.stderr.on("data", add);
+    p.on("error", (err) => { add(`${err.message}\n`); resolve(false); });
+    p.on("exit", async (code) => {
+      const size = code === 0 ? (await S.D.fs.stat(part).catch(() => ({ size: 0 }))).size : 0;
+      if (size > 1e6) { await S.D.fs.rename(part, dest).catch((err) => add(`${err.message}\n`)); add(`${e.file}: ${(size / 1e6).toFixed(1)} MB\n`); resolve(true); }
+      else { add(`${e.file} failed (exit ${code}).\n`); resolve(false); }
+    });
+  });
+  try {
+    await S.D.fs.mkdir(P("bin"), { recursive: true });
+    let ok = true;
+    for (const e of ENGINE_DOWNLOADS) ok = (await fetchOne(e)) && ok;
+    add(ok ? "Engine installed.\n" : "Some downloads failed. Check your connection and try again.\n");
+  } catch (err) { add(`${err.message}\n`); }
+  btn.disabled = false; btn.textContent = "Install engine";
+  checkSetup();
+};
 $("build-btn").onclick = () => {
   const src = $("src").value.trim().replace(/\\/g, "/").replace(/\/$/, "");
   if (!src) return $("src").focus();
