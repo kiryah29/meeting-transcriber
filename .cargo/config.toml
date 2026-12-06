@@ -1,0 +1,6 @@
+# Windows on ARM with MSVC: ggml (inside llama.cpp) only builds there with
+# GGML_NATIVE=ON, and llama-cpp-sys-2 turns that on only for target-cpu=native.
+# The engine is then tuned to the CPU it is built on: build it on the laptop
+# that will run it.
+[target.aarch64-pc-windows-msvc]
+rustflags = ["-C", "target-cpu=native"]
