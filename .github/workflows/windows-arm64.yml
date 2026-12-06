@@ -22,9 +22,10 @@ jobs:
       # laptops don't): a fixed ARMv8.2 target with the dot-product, int8-matmul
       # and fp16 extensions every Snapdragon X has.
       GGML_NATIVE: "OFF"
-      # bindgen's libclang misreads whisper.h on Windows ARM (whisper_full_params
-      # comes out 1 byte); the crate's bundled bindings are correct.
-      WHISPER_DONT_GENERATE_BINDINGS: "1"
+      # whisper-rs-sys runs bindgen without MSVC settings, so libclang can't parse
+      # whisper.h (whisper_full_params comes out opaque, 1 byte), and its bundled
+      # bindings are for Linux. Give bindgen what llama-cpp-sys-2 gives it itself.
+      BINDGEN_EXTRA_CLANG_ARGS_aarch64_pc_windows_msvc: --target=aarch64-pc-windows-msvc -fms-compatibility -fms-extensions
       CFLAGS_aarch64_pc_windows_msvc: /clang:-march=armv8.2-a+fp16+dotprod+i8mm
       CXXFLAGS_aarch64_pc_windows_msvc: /EHsc /clang:-march=armv8.2-a+fp16+dotprod+i8mm
       CARGO_TERM_COLOR: never
