@@ -1,2 +1,22 @@
+# Build output
 target/
+app/dist/*.map
+
+# Local working files
 .superpowers/
+.env
+*.local
+
+# Never commit models, recordings or meeting notes
+*.gguf
+*.bin
+*.wav
+*.part
+live.jsonl
+meeting.md
+
+# OS / editor noise
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
