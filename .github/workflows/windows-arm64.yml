@@ -18,7 +18,12 @@ jobs:
       CC_PREFER_CLANG_CL_OVER_MSVC: "1"
       # cmake-rs replaces CMAKE_CXX_FLAGS with cc's flags, which drops CMake's
       # default /EHsc; ggml's gguf.cpp needs C++ exceptions.
-      CXXFLAGS_aarch64_pc_windows_msvc: /EHsc
+      # Not tuned to the build machine (GitHub's ARM CPUs have SVE, Snapdragon X
+      # laptops don't): a fixed ARMv8.2 target with the dot-product, int8-matmul
+      # and fp16 extensions every Snapdragon X has.
+      GGML_NATIVE: "OFF"
+      CFLAGS_aarch64_pc_windows_msvc: /clang:-march=armv8.2-a+fp16+dotprod+i8mm
+      CXXFLAGS_aarch64_pc_windows_msvc: /EHsc /clang:-march=armv8.2-a+fp16+dotprod+i8mm
       CARGO_TERM_COLOR: never
     steps:
       - uses: actions/checkout@v4
