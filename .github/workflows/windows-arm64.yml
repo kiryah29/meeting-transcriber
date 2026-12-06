@@ -82,7 +82,7 @@ jobs:
           $src = Get-ChildItem "$env:USERPROFILE\.cargo\registry\src" -Directory | ForEach-Object { Get-ChildItem $_.FullName -Directory -Filter "whisper-rs-sys-*" } | Select-Object -First 1
           "--- clang parse of whisper.h"
           clang --target=aarch64-pc-windows-msvc -fms-compatibility -fms-extensions -fsyntax-only -x c `
-            -I "$($src.FullName)\whisper.cpp\include" -I "$($src.FullName)\whisper.cpp\ggml\include" "$($src.FullName)\wrapper.h" 2>&1 | Select-Object -First 40
+            -I "$($src.FullName)\whisper.cpp" -I "$($src.FullName)\whisper.cpp\include" -I "$($src.FullName)\whisper.cpp\ggml\include" "$($src.FullName)\wrapper.h" 2>&1 | Select-Object -First 40
           "--- wrapper.h"; Get-Content "$($src.FullName)\wrapper.h"
 
       - name: Tests (also compiles the Windows-only capture code)
