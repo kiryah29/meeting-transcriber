@@ -347,6 +347,8 @@ const DEFAULT_SETTINGS = {
 
 /** Plain advice for the build failures people actually hit on Windows ("" if unknown). */
 function buildHint(log) {
+  if (/MSB1009|already configured\. Skipping configuration/i.test(log))
+    return "An earlier, interrupted build left a half-finished CMake folder behind. Press \"Clean and build again\" (or run cargo clean in the source folder) and build again.";
   if (/link\.exe` not found|link\.exe.*not found/i.test(log))
     return "The Microsoft C++ linker is missing. Install Visual Studio Build Tools with \"Desktop development with C++\" (on an ARM laptop also the ARM64 build tools), then quit and reopen the Claude desktop app and build again.";
   if (/is `cmake` not installed|cmake.*not found|program not found.*cmake/is.test(log))
@@ -486,7 +488,18 @@ $("build-btn").onclick = () => {
   p.on("error", (e) => { add(`\n${e.message}\n`); $("build-btn").disabled = false; });
   p.on("exit", async (code) => {
     $("build-btn").disabled = false;
-    if (code !== 0) { const hint = buildHint(log.textContent); add(`\nBuild failed (exit ${code}).\n`); if (hint) notice("setup", hint, true); return; }
+    if (code !== 0) {
+      const hint = buildHint(log.textContent); add(`\nBuild failed (exit ${code}).\n`);
+      if (hint) notice("setup", hint, true);
+      if (/cargo clean/.test(hint)) {
+        const again = el("button", "", "Clean and build again"); $("setup").append(again);
+        again.onclick = () => { again.remove(); add("\nRunning cargo clean…\n");
+          const c = S.D.childProcess.spawn("cargo", ["clean"], { cwd: src, shell: true });
+          c.stderr.on("data", add); c.on("error", (e) => add(`\n${e.message}\n`));
+          c.on("exit", () => $("build-btn").click()); };
+      }
+      return;
+    }
     await S.D.fs.mkdir(P("bin"), { recursive: true });
     for (const n of ["mt-spike", "mt-llm-worker"]) await S.D.fs.copyFile(`${src}/target/release/${n}${S.win ? ".exe" : ""}`, exe(n));
     add("\nEngine installed.\n"); checkSetup();

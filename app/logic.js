@@ -147,6 +147,8 @@ export const DEFAULT_SETTINGS = {
 
 /** Plain advice for the build failures people actually hit on Windows ("" if unknown). */
 export function buildHint(log) {
+  if (/MSB1009|already configured\. Skipping configuration/i.test(log))
+    return "An earlier, interrupted build left a half-finished CMake folder behind. Press \"Clean and build again\" (or run cargo clean in the source folder) and build again.";
   if (/link\.exe` not found|link\.exe.*not found/i.test(log))
     return "The Microsoft C++ linker is missing. Install Visual Studio Build Tools with \"Desktop development with C++\" (on an ARM laptop also the ARM64 build tools), then quit and reopen the Claude desktop app and build again.";
   if (/is `cmake` not installed|cmake.*not found|program not found.*cmake/is.test(log))

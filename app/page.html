@@ -327,7 +327,18 @@ $("build-btn").onclick = () => {
   p.on("error", (e) => { add(`\n${e.message}\n`); $("build-btn").disabled = false; });
   p.on("exit", async (code) => {
     $("build-btn").disabled = false;
-    if (code !== 0) { const hint = buildHint(log.textContent); add(`\nBuild failed (exit ${code}).\n`); if (hint) notice("setup", hint, true); return; }
+    if (code !== 0) {
+      const hint = buildHint(log.textContent); add(`\nBuild failed (exit ${code}).\n`);
+      if (hint) notice("setup", hint, true);
+      if (/cargo clean/.test(hint)) {
+        const again = el("button", "", "Clean and build again"); $("setup").append(again);
+        again.onclick = () => { again.remove(); add("\nRunning cargo clean…\n");
+          const c = S.D.childProcess.spawn("cargo", ["clean"], { cwd: src, shell: true });
+          c.stderr.on("data", add); c.on("error", (e) => add(`\n${e.message}\n`));
+          c.on("exit", () => $("build-btn").click()); };
+      }
+      return;
+    }
     await S.D.fs.mkdir(P("bin"), { recursive: true });
     for (const n of ["mt-spike", "mt-llm-worker"]) await S.D.fs.copyFile(`${src}/target/release/${n}${S.win ? ".exe" : ""}`, exe(n));
     add("\nEngine installed.\n"); checkSetup();

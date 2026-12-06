@@ -119,5 +119,6 @@ test("buildHint names the missing tool", async () => {
   assert.match(buildHint("failed to execute command: program not found\nis `cmake` not installed?"), /CMake/);
   assert.match(buildHint("Unable to find libclang: \"couldn't find any valid shared libraries\""), /LLVM/);
   assert.match(buildHint("'cargo' is not recognized as an internal or external command"), /restart/i);
+  assert.match(buildHint("CMake project was already configured. Skipping configuration step.\nMSBUILD : error MSB1009: Project file does not exist.\nSwitch: install.vcxproj"), /cargo clean/);
   assert.equal(buildHint("error[E0308]: mismatched types"), "");
 });
